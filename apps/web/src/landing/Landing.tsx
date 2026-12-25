@@ -5,6 +5,10 @@ import { numberAt } from './number.ts';
 import type { Scene } from './scene.ts';
 import './landing.css';
 
+/** Below about 45 frames a second the picture gets fewer pixels, because smooth matters more than sharp here. */
+const SLOW_FRAME_MS = 22;
+const FRAMES_TO_JUDGE = 40;
+
 /** [appears, fully there, starts to go, gone] in scroll progress. */
 const STAGES = [
   { span: [-1, -1, 0.05, 0.09], still: 0 },
@@ -26,7 +30,8 @@ export default function Landing() {
     const stages = [...page.querySelectorAll<HTMLElement>('.stage')];
     const film = page.querySelector<HTMLElement>('.film')!;
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
-    let scene: Scene | undefined, frame = 0, progress = -1, closed = false, dirty = true;
+    let scene: Scene | undefined, frame = 0, progress = -1, closed = false, dirty = true, drawing = false;
+    let frames: number[] = [];
     document.documentElement.dataset.motion = motion ? 'full' : 'calm';
 
     const target = () => Math.min(1, Math.max(0, scrollY / Math.max(1, film.offsetHeight - innerHeight)));
@@ -51,8 +56,16 @@ export default function Landing() {
       const goal = target();
       const wanted = motion ? goal : nearestStill(goal);
       const before = progress;
-      const dt = Math.min(0.05, (time - last) / 1000);
+      const took = time - last;
+      const dt = Math.min(0.05, took / 1000);
       last = time;
+      // Only two drawn frames in a row say how long drawing takes.
+      if (drawing && frames.push(took) === FRAMES_TO_JUDGE) {
+        const middle = frames.sort((x, y) => x - y)[FRAMES_TO_JUDGE / 2]!;
+        if (middle > SLOW_FRAME_MS && scene?.soften()) dirty = true;
+        frames = [];
+      }
+      drawing = false;
       // The picture follows the scroll with a little weight. The factor uses real time, so 60 and 120 Hz screens feel alike.
       progress = progress < 0 || !motion ? wanted : progress + (wanted - progress) * (1 - Math.exp(-dt * 7));
       if (Math.abs(wanted - progress) < 0.00005) progress = wanted;
@@ -63,13 +76,13 @@ export default function Landing() {
       const pointerMoves = Math.abs(pointer.tx - pointer.x) + Math.abs(pointer.ty - pointer.y) > 0.0015;
       if (progress === before && !pointerMoves && !dirty) return; // nothing changed, so the GPU can rest
       paint(progress);
-      if (scene && scrollY < film.offsetHeight) scene.render(progress, pointer);
+      if (scene && scrollY < film.offsetHeight) { scene.render(progress, pointer); drawing = true; }
       dirty = false;
     };
     let last = performance.now();
 
     const resize = () => { scene?.resize(surface.clientWidth, surface.clientHeight); dirty = true; };
-    const visibility = () => { cancelAnimationFrame(frame); if (!document.hidden) { last = performance.now(); frame = requestAnimationFrame(loop); } };
+    const visibility = () => { cancelAnimationFrame(frame); if (!document.hidden) { last = performance.now(); drawing = false; frame = requestAnimationFrame(loop); } };
     const move = (e: PointerEvent) => { if (e.pointerType === 'mouse') { pointer.tx = (e.clientX / innerWidth) * 2 - 1; pointer.ty = (e.clientY / innerHeight) * 2 - 1; } };
 
     frame = requestAnimationFrame(loop);

@@ -52,6 +52,8 @@ const between = (p: number, from: number, to: number): number => clamp((p - from
 export interface Scene {
   resize(width: number, height: number): void;
   render(progress: number, pointer: { x: number; y: number }): void;
+  /** Draws fewer pixels. Returns false when it is already as low as it should go. */
+  soften(): boolean;
   info(): { calls: number; triangles: number };
   dispose(): void;
 }
@@ -59,7 +61,8 @@ export interface Scene {
 export async function createScene(canvas: HTMLCanvasElement, light: boolean): Promise<Scene> {
   await document.fonts.load("800 100px 'Anek Latin Variable'", '0123456789').catch(() => {});
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !light, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, light ? 1.5 : 1.75));
+  let sharpness = Math.min(devicePixelRatio, light ? 1.5 : 1.75);
+  renderer.setPixelRatio(sharpness);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.15;
   renderer.shadowMap.enabled = true;
@@ -125,6 +128,12 @@ export async function createScene(canvas: HTMLCanvasElement, light: boolean): Pr
       const screen = p > 0.66 ? `${p > 0.84}${number}` : shownScreen;
       if (screen !== shownScreen) { home.setScreen(p > 0.84, number); shownScreen = screen; }
       renderer.render(scene, camera);
+    },
+    soften() {
+      if (sharpness <= 0.75) return false;
+      sharpness = Math.max(0.75, sharpness * 0.78);
+      renderer.setPixelRatio(sharpness);
+      return true;
     },
     info: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),
     dispose() {

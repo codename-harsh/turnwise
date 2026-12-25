@@ -10,7 +10,7 @@ export interface Db {
 
 export function postgres(url: string, connections = 10): Db {
   const pool = new pg.Pool({ connectionString: url, max: connections, idleTimeoutMillis: 10_000, connectionTimeoutMillis: 8_000 });
-  pool.on('error', (error) => console.error('idle database connection failed', error.message));
+  pool.on('error', (error: Error) => console.error('idle database connection failed', error.message));
   const using = (client: pg.Pool | pg.PoolClient): Query => async (sql, params) => (await client.query(sql, params)).rows as never;
   return {
     query: using(pool),
