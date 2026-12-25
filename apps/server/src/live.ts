@@ -71,6 +71,8 @@ export class Live {
       for (const e of newer.events) { session.events.set(e.id, e); this.clock.observe(e.hlc); }
       session.seq = Math.max(session.seq, newer.seq);
       session.state = buildQueue(session.events.values());
+      // Whoever reads the news first tells everyone. Leaving it to the poll would lose it: by then nothing looks new.
+      this.changed(id);
     }
     this.refresh(session);
     return session;
@@ -84,10 +86,7 @@ export class Live {
   async write(id: string, incoming: QueueEvent[], cursor: number, fromDesk: boolean) {
     const result = await this.log.sync(id, incoming, cursor, fromDesk);
     const session = (await this.get(id))!;
-    if (result.added > 0) {
-      await this.remember(session);
-      this.changed(id);
-    }
+    if (result.added > 0) await this.remember(session);
     return { ...result, session };
   }
 
@@ -174,9 +173,7 @@ export class Live {
     }
     const heads = await this.db.query<{ id: string; last_seq: number }>('SELECT id, last_seq FROM sessions WHERE id = ANY($1::text[])', [ids]);
     const behind = heads.filter((h) => h.last_seq > (this.cache.get(h.id)?.seq ?? 0)).map((h) => h.id);
-    if (behind.length === 0) return;
     await Promise.all(behind.map((id) => this.get(id)));
-    this.broadcast(behind);
   }
 
   forgetIdle(): void {

@@ -136,6 +136,19 @@ describe('patients', () => {
     second.app.stop(); desk.client.stop();
   });
 
+  it('get the news when another request on their server read it first', async () => {
+    const { clinic, desk } = await createClinic(call);
+    // A very slow poll: only the request below can bring the change to the second server.
+    const second = await testApp(database.db, { pollMs: 60_000 });
+    const tv = readStream(second.app, `/api/board/${clinic.id}/live`);
+    await until(() => tv.seen.text.includes('data:'));
+    await desk.client.issue();
+    await desk.client.sync();
+    await second.call(`/api/board/${clinic.id}`);
+    await until(() => tv.seen.text.includes('"waiting":1'), 1_000);
+    void tv.stop(); second.app.stop(); desk.client.stop();
+  });
+
   it('a stream can end by itself, for hosts that stop long requests', async () => {
     const { clinic } = await createClinic(call);
     const short = await testApp(database.db, { streamSeconds: 0.2 });
