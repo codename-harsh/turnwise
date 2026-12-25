@@ -66,6 +66,8 @@ GitHub Actions runs the tests on PostgreSQL 18, the browser test, and the Docker
 | Database | Supabase PostgreSQL, tables in `apps/server/migrations` |
 | Once a minute | `pg_cron` calls `/api/tick`, because alerts depend on time passing. Set up in `supabase/scheduler.sql` |
 
+The `live` workflow in GitHub Actions runs the browser test against the live site. Start it by hand after a release.
+
 To host it yourself on one machine, use the Docker image instead.
 
 ## Limits today
