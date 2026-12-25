@@ -40,9 +40,20 @@ export class EventLog {
     });
   }
 
-  async after(session: string, seq: number): Promise<{ events: QueueEvent[]; seq: number }> {
-    const rows = await this.db.query<Row>(`SELECT ${COLUMNS} FROM events WHERE session_id = $1 AND seq > $2 ORDER BY seq`, [session, seq]);
-    return { events: rows.map(toEvent), seq: rows.at(-1)?.seq ?? seq };
+  /** What is new in several sessions, each after its own position, with one query. */
+  async after(positions: { id: string; seq: number }[]): Promise<Map<string, { events: QueueEvent[]; seq: number }>> {
+    const result = new Map(positions.map((p) => [p.id, { events: [] as QueueEvent[], seq: p.seq }]));
+    if (positions.length === 0) return result;
+    const rows = await this.db.query<Row & { session_id: string }>(
+      `SELECT e.session_id, e.seq, e.id, e.device, e.hlc, e.at, e.body
+       FROM unnest($1::text[], $2::int[]) AS p(id, seq) JOIN events e ON e.session_id = p.id AND e.seq > p.seq ORDER BY e.session_id, e.seq`,
+      [positions.map((p) => p.id), positions.map((p) => p.seq)]);
+    for (const row of rows) {
+      const entry = result.get(row.session_id)!;
+      entry.events.push(toEvent(row));
+      entry.seq = row.seq;
+    }
+    return result;
   }
 
   /** A link is either the patient's own token, or a follower who may only watch it. */
@@ -58,14 +69,18 @@ export class EventLog {
     return id;
   }
 
-  /** Consultation lengths from this doctor's last few days, oldest first. */
-  async history(queue: string, beforeDay: string): Promise<number[]> {
-    const rows = await this.db.query<Row & { session_id: string }>(
-      `SELECT session_id, ${COLUMNS} FROM events WHERE session_id IN
-         (SELECT id FROM sessions WHERE queue_id = $1 AND day < $2 AND last_seq > 0 ORDER BY day DESC LIMIT ${HISTORY_DAYS}) ORDER BY session_id, seq`, [queue, beforeDay]);
-    const days = new Map<string, QueueEvent[]>();
-    for (const row of rows) days.set(row.session_id, [...(days.get(row.session_id) ?? []), toEvent(row)]);
-    return [...days.values()].flatMap((events) => buildQueue(events).consults);
+  /** Consultation lengths from the last few days before each session, oldest first, by session id. */
+  async history(sessions: string[]): Promise<Map<string, number[]>> {
+    const result = new Map(sessions.map((id) => [id, [] as number[]]));
+    if (sessions.length === 0) return result;
+    const parts = sessions.map((id) => id.split(':') as [string, string]);
+    const earlier = await this.db.query<{ asked: string; id: string }>(
+      `SELECT a.asked, s.id FROM unnest($1::text[], $2::text[], $3::date[]) AS a(asked, queue, day)
+       CROSS JOIN LATERAL (SELECT id, day FROM sessions WHERE queue_id = a.queue AND day < a.day AND last_seq > 0 ORDER BY day DESC LIMIT ${HISTORY_DAYS}) s
+       ORDER BY a.asked, s.day`, [sessions, parts.map((p) => p[0]), parts.map((p) => p[1])]);
+    const days = await this.after([...new Set(earlier.map((e) => e.id))].map((id) => ({ id, seq: 0 })));
+    for (const { asked, id } of earlier) result.get(asked)!.push(...buildQueue(days.get(id)!.events).consults);
+    return result;
   }
 }
 

@@ -33,7 +33,7 @@ Without `DATABASE_URL` the data goes into `./data`. The production build with a 
 - **Patient page:** when to leave, a range for the turn, people ahead, "I have reached", cancel, and an alert that arrives with the page closed.
 - **Waiting room screen:** every doctor's current number, spoken in Hindi and English.
 - **Several doctors:** up to 12 in one clinic, each with their own queue and their own speed.
-- **Several desks:** a second phone joins with a six-digit code. Both can work offline and still end up with the same queue.
+- **Several desks:** a second phone joins with a six-digit code. It can run the queue but not change doctors, desks or the clinic. Both can work offline and still end up with the same queue.
 - **Accuracy report:** every prediction is stored and compared with what happened.
 
 ## How it works
@@ -69,6 +69,8 @@ GitHub Actions runs the tests on PostgreSQL 18, the browser test, and the Docker
 | Once a minute | `pg_cron` calls `/api/tick`, because alerts depend on time passing. Set up in `supabase/scheduler.sql` |
 
 The `live` workflow in GitHub Actions runs the browser test against the live site. Start it by hand after a release.
+
+How to release, roll back, watch and back up: [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 To host it yourself on one machine, use the Docker image instead.
 

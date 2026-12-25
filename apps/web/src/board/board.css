@@ -32,3 +32,4 @@
 .board header .board-join p span { display: inline; }
 .board-join .qr { width: clamp(76px, 15vmin, 190px); margin: 0; }
 .board-join time { min-width: 4.4em; text-align: right; }
+.board-none { font-size: clamp(1.1rem, 3.4vmin, 2.4rem); font-weight: 600; }

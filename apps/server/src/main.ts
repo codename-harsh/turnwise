@@ -6,6 +6,7 @@ import { serve, type HttpBindings, type ServerType } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { createApp } from './app.ts';
 import { openDb } from './local-db.ts';
+import { note, reason } from './logger.ts';
 import { pageHeaders } from './page-headers.ts';
 
 /** One ordinary server for the API and the pages: a laptop, Docker, or any machine that stays on. */
@@ -14,7 +15,7 @@ export async function startServer({ port, databaseUrl, dataDir, production, cont
 }) {
   const db = await openDb(databaseUrl, dataDir);
   const app = await createApp({
-    db, secureCookies: production, ...(contact && { contact }),
+    db, secureCookies: production, logRequests: production, ...(contact && { contact }),
     clientAddress: (c) => (production && c.req.header('x-forwarded-for')?.split(',')[0]?.trim()) || (c.env as HttpBindings).incoming.socket.remoteAddress || 'unknown',
   });
   const webRoot = fileURLToPath(new URL('../../web/dist', import.meta.url));
@@ -25,12 +26,12 @@ export async function startServer({ port, databaseUrl, dataDir, production, cont
       for (const [name, value] of Object.entries(pageHeaders)) c.header(name, value);
       c.header('Cache-Control', c.req.path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
     });
-    app.hono.use('*', serveStatic({ root }));
+    app.hono.use('*', serveStatic({ root, precompressed: true }));
     // Every page address is handled in the browser. A missing file, with an extension, stays a 404.
-    app.hono.get('*', async (c, next) => (/\.\w+$/.test(c.req.path) ? next() : serveStatic({ root, path: 'index.html' })(c, next)));
+    app.hono.get('*', async (c, next) => (/\.\w+$/.test(c.req.path) ? next() : serveStatic({ root, path: 'index.html', precompressed: true })(c, next)));
   }
   const server = await new Promise<ServerType>((resolve) => { const s = serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, () => resolve(s)); });
-  const timer = setInterval(() => void app.tick().catch((error) => console.error('tick failed', error)), 15_000);
+  const timer = setInterval(() => void app.tick().catch((error) => note('error', 'tick_failed', { reason: reason(error) })), 15_000);
   return {
     app, db, port: (server.address() as AddressInfo).port,
     async stop() {

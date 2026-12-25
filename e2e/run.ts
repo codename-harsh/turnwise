@@ -67,7 +67,11 @@ try {
   await press(b.page, /^Join/);
   await eventually(() => number(b.page), '1', 'second desk sees the queue');
   await a.page.getByRole('button', { name: 'Desk', exact: true }).click();
-  step('second desk joined with a code');
+  await b.page.getByRole('button', { name: 'Setup' }).click();
+  await b.page.getByText('changed on the main desk').waitFor();
+  assert.equal(await b.page.getByRole('button', { name: 'Remove' }).count(), 0, 'a desk that joined with a code cannot remove others');
+  await b.page.getByRole('button', { name: 'Desk', exact: true }).click();
+  step('second desk joined with a code, without the owner\'s rights');
 
   // The patient and the TV follow live.
   const patient = await phone('patient');

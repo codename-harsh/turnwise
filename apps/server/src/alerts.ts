@@ -2,6 +2,7 @@ import { generateRequestDetails, generateVAPIDKeys, type PushSubscription } from
 import { leaveAt, statusLine, type Lang, type Prediction, type Token } from '@turnwise/core';
 import type { Db } from './db.ts';
 import type { Live, LiveSession } from './live.ts';
+import { note, reason } from './logger.ts';
 
 export type AlertKind = 'leave' | 'turn' | 'missed';
 export interface PushMessage {
@@ -88,12 +89,11 @@ export class Alerts {
   private async checkAll(): Promise<void> {
     const rows = await this.db.query<AlertRow>(
       `SELECT a.* FROM alerts a JOIN sessions s ON s.id = a.session_id WHERE s.day >= current_date - 1 AND NOT ('turn' = ANY(a.sent))`);
-    for (const id of new Set(rows.map((r) => r.session_id))) {
-      const session = await this.live.get(id);
-      if (!session) continue;
-      await Promise.all(rows.filter((r) => r.session_id === id).map((row) =>
-        this.check(row, session).catch((error) => console.error('alert failed, will retry', (error as Error).message))));
-    }
+    const sessions = new Map((await this.live.getAll([...new Set(rows.map((r) => r.session_id))])).map((s) => [s.id, s]));
+    await Promise.all(rows.map(async (row) => {
+      const session = sessions.get(row.session_id);
+      if (session) await this.check(row, session).catch((error) => note('error', 'alert_failed', { reason: reason(error) })); // the next run tries again
+    }));
   }
 
   /**

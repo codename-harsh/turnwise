@@ -21,6 +21,15 @@ jobs:
       - run: npm run typecheck
       - run: npm test
         env: { TEST_DATABASE_URL: "postgres://postgres:ci@localhost:5432/postgres" }
+      - name: A backup can really be restored
+        env: { BACKUP_PASSPHRASE: only-for-this-test, PGPASSWORD: ci }
+        run: |
+          sql() { psql -h localhost -U postgres -d "$1" -Atc "SELECT (SELECT count(*) FROM clinics), (SELECT count(*) FROM events), (SELECT md5(string_agg(id || body::text, '' ORDER BY session_id, seq)) FROM events)"; }
+          DATABASE_URL=postgres://postgres:ci@localhost:5432/postgres scripts/backup.sh copy.gpg
+          createdb -h localhost -U postgres restored
+          DATABASE_URL=postgres://postgres:ci@localhost:5432/restored scripts/restore.sh copy.gpg
+          before=$(sql postgres); after=$(sql restored); echo "$before"; echo "$after"
+          test -n "$before" && test "$before" = "$after"
       - run: npm run build
       - run: npm run e2e
       - run: npx deno check --config supabase/functions/api/deno.json supabase/functions/api/index.ts

@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { brotliCompressSync } from 'node:zlib';
 import { defineConfig, type Plugin } from 'vite';
 
 /** Writes sw.js with the exact files a desk needs offline. The 3D page is left out: a clinic never opens it. */
@@ -16,6 +17,27 @@ function serviceWorker(): Plugin {
   };
 }
 
+/** Asks for the font together with the page, so text does not change its width a moment later. */
+const preloadFont: Plugin = {
+  name: 'turnwise-preload-font',
+  apply: 'build',
+  transformIndexHtml: { order: 'post', handler(_html, { bundle }) {
+    const font = Object.keys(bundle ?? {}).find((f) => /latin-latin-wdth.*\.woff2$/.test(f));
+    return font ? [{ tag: 'link', attrs: { rel: 'preload', as: 'font', type: 'font/woff2', href: `/${font}`, crossorigin: '' }, injectTo: 'head' }] : [];
+  } },
+};
+
+/** Vercel compresses by itself. This is for our own server, which sends the ready-made .br file. */
+const brotli: Plugin = {
+  name: 'turnwise-brotli',
+  apply: 'build',
+  writeBundle({ dir }) {
+    for (const file of readdirSync(dir!, { recursive: true, encoding: 'utf8' })) {
+      if (/\.(js|css|html|svg)$/.test(file)) writeFileSync(`${dir}/${file}.br`, brotliCompressSync(readFileSync(`${dir}/${file}`)));
+    }
+  },
+};
+
 /** The shared preview is one folder of files with no icons or manifest of its own. */
 const previewHead: Plugin = {
   name: 'turnwise-preview-head',
@@ -30,7 +52,7 @@ export default defineConfig(({ mode }) => {
   return {
     base: preview ? './' : '/',
     define: { __PREVIEW__: JSON.stringify(preview) },
-    plugins: [react(), preview ? previewHead : serviceWorker()],
+    plugins: [react(), ...(preview ? [previewHead] : [preloadFont, serviceWorker(), brotli])],
     publicDir: preview ? false : 'public',
     server: { host: true, port: 5173, proxy: { '/api': 'http://localhost:3000' } },
     build: { outDir: preview ? 'dist-preview' : 'dist', emptyOutDir: true, assetsInlineLimit: 0, chunkSizeWarningLimit: 900 },

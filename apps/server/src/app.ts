@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -11,6 +11,7 @@ import { fail, idParam, oneOf, readJson, text, whole, type Input } from './input
 import { RateLimits } from './limits.ts';
 import { Live, type Listener, type LiveSession } from './live.ts';
 import { EventLog } from './log.ts';
+import { note, reason, route } from './logger.ts';
 import { queueStats } from './stats.ts';
 
 export interface AppOptions {
@@ -18,6 +19,8 @@ export interface AppOptions {
   /** Where the request came from. It depends on what stands in front of the server. */
   clientAddress: (c: Context) => string;
   secureCookies?: boolean;
+  /** One line for each request: route, status and time. */
+  logRequests?: boolean;
   contact?: string;
   /** Tests replace the real push service. */
   push?: { publicKey: string; send: PushSender };
@@ -33,7 +36,7 @@ export interface AppOptions {
 export interface App {
   fetch: Hono['fetch'];
   request: Hono['request'];
-  hono: Hono;
+  hono: Hono<{ Variables: { id: string } }>;
   /** Must run about once a minute: alerts depend on time passing, not only on someone pressing a button. */
   tick(): Promise<void>;
   stop(): void;
@@ -53,9 +56,19 @@ export async function createApp(options: AppOptions): Promise<App> {
   const limits = new RateLimits(db);
   const push = options.push ?? (await webPushSender(db, options.contact ?? 'mailto:admin@example.com'));
   const alerts = new Alerts(db, live, push.send);
-  const background = options.background ?? ((work: Promise<unknown>) => void work.catch((error) => console.error('background work failed', error)));
+  const later = options.background ?? ((work: Promise<unknown>) => void work);
+  const background = (work: Promise<unknown>) => later(work.catch((error) => note('error', 'background_failed', { reason: reason(error) })));
 
-  const app = new Hono();
+  const app = new Hono<{ Variables: { id: string } }>();
+  app.use('/api/*', async (c, next) => {
+    const started = performance.now();
+    c.set('id', randomBytes(4).toString('hex'));
+    await next();
+    c.header('X-Request-Id', c.get('id'));
+    if (options.logRequests && c.req.path !== '/api/health') {
+      note('info', 'request', { id: c.get('id'), method: c.req.method, route: route(c.req.path), status: c.res.status, ms: Math.round(performance.now() - started) });
+    }
+  });
   app.use('/api/*', bodyLimit({ maxSize: 256 * 1024, onError: () => { throw fail(413, 'Too much at once.'); } }));
   app.use('/api/*', async (c, next) => {
     await next();
@@ -72,6 +85,11 @@ export async function createApp(options: AppOptions): Promise<App> {
   const desk = async (c: Context): Promise<Device> => {
     const device = await clinics.authenticate(getCookie(c, COOKIE));
     if (!device) throw fail(401, 'This desk is not connected to a clinic.');
+    return device;
+  };
+  const owner = async (c: Context): Promise<Device> => {
+    const device = await desk(c);
+    if (device.role !== 'owner') throw fail(403, 'Only the main desk can change this.');
     return device;
   };
   const signIn = (c: Context, { clinic, device, secret }: Pairing) => {
@@ -111,27 +129,27 @@ export async function createApp(options: AppOptions): Promise<App> {
     deleteCookie(c, COOKIE, { path: '/api' });
     return c.json({ ok: true });
   });
-  app.post('/api/pair-codes', async (c) => { const device = await desk(c); await strict(c, 'code'); return c.json(await clinics.createPairCode(device.clinicId)); });
+  app.post('/api/pair-codes', async (c) => { const device = await owner(c); await strict(c, 'code'); return c.json(await clinics.createPairCode(device.clinicId)); });
   app.get('/api/devices', async (c) => c.json(await clinics.devices((await desk(c)).clinicId)));
-  app.delete('/api/devices/:id', async (c) => c.json({ removed: await clinics.removeDevice((await desk(c)).clinicId, idParam(c, 'id')) }));
+  app.delete('/api/devices/:id', async (c) => c.json({ removed: await clinics.removeDevice((await owner(c)).clinicId, idParam(c, 'id')) }));
   app.get('/api/clinic', async (c) => c.json(await clinics.get((await desk(c)).clinicId)));
   app.put('/api/clinic', async (c) => {
-    const { clinicId } = await desk(c);
+    const { clinicId } = await owner(c);
     await clinics.rename(clinicId, text(await readJson(c), 'name', 80));
     return c.json(await clinics.get(clinicId));
   });
   app.post('/api/doctors', async (c) => {
-    const { clinicId } = await desk(c);
+    const { clinicId } = await owner(c);
     if (!(await clinics.addDoctor(clinicId, doctorOf(await readJson(c))))) throw fail(409, 'This clinic has as many doctors as one screen can show.');
     return c.json(await clinics.get(clinicId));
   });
   app.put('/api/doctors/:id', async (c) => {
-    const { clinicId } = await desk(c);
+    const { clinicId } = await owner(c);
     if (!(await clinics.updateDoctor(clinicId, idParam(c, 'id'), doctorOf(await readJson(c))))) throw fail(404, 'Doctor not found.');
     return c.json(await clinics.get(clinicId));
   });
   app.delete('/api/doctors/:id', async (c) => {
-    const { clinicId } = await desk(c);
+    const { clinicId } = await owner(c);
     if (!(await clinics.removeDoctor(clinicId, idParam(c, 'id')))) throw fail(409, 'A clinic needs at least one doctor.');
     return c.json(await clinics.get(clinicId));
   });
@@ -186,6 +204,7 @@ export async function createApp(options: AppOptions): Promise<App> {
 
   app.get('/api/t/:link', async (c) => { const { session, token, own } = await openLink(c); return c.json(live.patient(session, token, own)); });
   app.post('/api/t/:link/action', async (c) => {
+    await strict(c, 'action', undefined, 60);
     const type = oneOf(await readJson(c), 'action', ['arrive', 'leave'] as const);
     const { session, token, own } = await openLink(c);
     if (!own) throw fail(403, 'Only the link from the reception desk can do this.');
@@ -193,6 +212,7 @@ export async function createApp(options: AppOptions): Promise<App> {
     return c.json(live.patient(await live.act(session.id, { type, token }), token));
   });
   app.post('/api/t/:link/alerts', async (c) => {
+    await strict(c, 'alerts', undefined, 60);
     const input = await readJson(c);
     const travelMinutes = whole(input, 'travelMinutes', 0, 240);
     const lang = oneOf(input, 'lang', ['hi', 'en'] as const);
@@ -281,8 +301,9 @@ export async function createApp(options: AppOptions): Promise<App> {
   app.all('/api/*', () => { throw fail(404, 'Not found.'); });
   app.onError((error, c) => {
     if (error instanceof HTTPException) return c.json({ message: error.message }, error.status);
-    console.error('request failed', c.req.method, maskLinks(c.req.path), error);
-    return c.json({ message: 'Something went wrong on our side.' }, 500);
+    const id = c.get('id');
+    note('error', 'request_failed', { id, method: c.req.method, route: route(c.req.path), reason: reason(error), stack: error.stack });
+    return c.json({ message: `Something went wrong on our side. Code ${id}.` }, 500);
   });
 
   return { hono: app, fetch: app.fetch, request: app.request, tick, stop: () => live.stop() };
@@ -326,5 +347,3 @@ function sameSecret(given: string, real: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Patient links are secrets and do not belong in log files. */
-const maskLinks = (path: string): string => path.replace(/(\/t\/)[\w-]+/, '$1***');

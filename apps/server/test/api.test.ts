@@ -55,6 +55,49 @@ describe('desks', () => {
   });
 });
 
+describe('roles', () => {
+  it('a desk that joined with a code runs the queue but cannot manage the clinic', async () => {
+    const { clinic, desk, recoveryKey } = await createClinic(call);
+    const pair = async (code: string) => { const r = await call({ method: 'POST', url: '/api/pair', payload: { code, deviceName: 'New' } }); return { role: r.json().device.role, cookies: { turnwise_desk: r.secret! }, device: r.json().device, secret: r.secret! }; };
+    const { code } = (await call({ method: 'POST', url: '/api/pair-codes', cookies: desk.cookies })).json();
+    const staff = await pair(code);
+    expect(staff.role).toBe('desk');
+    const queue = clinic.queues[0]!.id;
+    for (const [method, url, payload] of [
+      ['PUT', '/api/clinic', { name: 'Mine now' }], ['POST', '/api/doctors', { doctor: 'X', averageMinutes: 5 }], ['PUT', `/api/doctors/${queue}`, { doctor: 'X', averageMinutes: 5 }],
+      ['DELETE', `/api/doctors/${queue}`, undefined], ['DELETE', `/api/devices/${desk.device.id}`, undefined], ['POST', '/api/pair-codes', undefined],
+    ] as const) expect((await call({ method, url, payload, cookies: staff.cookies })).statusCode, `${method} ${url}`).toBe(403);
+    const staffDesk = remoteDesk(call, staff.device, staff.secret, queue);
+    await staffDesk.client.issue(); await staffDesk.client.next(); await staffDesk.client.sync();
+    expect(staffDesk.client.getSnapshot().pending).toBe(0);
+    expect((await pair(recoveryKey)).role).toBe('owner');
+    staffDesk.client.stop(); desk.client.stop();
+  });
+});
+
+it('treats SQL in a name as a name', async () => {
+  const name = "'); DROP TABLE clinics; --";
+  const { clinic, desk } = await createClinic(call, name);
+  expect((await call({ url: '/api/clinic', cookies: desk.cookies })).json().name).toBe(name);
+  expect((await call(`/api/board/${clinic.id}`)).json().clinic).toBe(name);
+  desk.client.stop();
+});
+
+it('needs the same number of queries for one doctor and for many', async () => {
+  let queries = 0;
+  const counted = await testApp({ ...database.db, query: (sql, params) => { queries++; return database.db.query(sql, params); } }, { pollMs: 60_000 });
+  const { clinic, desk } = await createClinic(call);
+  const count = async (url: string, cookies = {}) => { queries = 0; await counted.call({ url, cookies }); return queries; };
+  const one = await count(`/api/board/${clinic.id}`);
+  for (let i = 0; i < 5; i++) await call({ method: 'POST', url: '/api/doctors', cookies: desk.cookies, payload: { doctor: `D${i}`, averageMinutes: 5 } });
+  counted.app.stop();
+  const fresh = await testApp({ ...database.db, query: (sql, params) => { queries++; return database.db.query(sql, params); } }, { pollMs: 60_000 });
+  queries = 0;
+  expect((await fresh.call(`/api/board/${clinic.id}`)).json().queues).toHaveLength(6);
+  expect(queries).toBeLessThanOrEqual(one);
+  fresh.app.stop(); desk.client.stop();
+});
+
 describe('sync', () => {
   it('stores a repeated batch once', async () => {
     const { desk } = await createClinic(call);

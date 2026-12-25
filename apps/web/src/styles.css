@@ -43,6 +43,11 @@ label { display: block; font-weight: 600; }
 .sheet[open] { animation: rise .26s var(--press); }
 @media (min-width: 600px) { .sheet { margin: auto; border-radius: 14px; } }
 .sheet-body { padding: 24px 20px calc(20px + env(safe-area-inset-bottom)); display: grid; gap: 16px; }
+/* Only shows after a moment, because a flash of grey on a fast connection is worse than nothing. */
+.skeleton { width: 100%; display: grid; gap: 16px; align-content: start; animation: appear .3s .25s both; }
+.skeleton i { display: block; min-height: 22px; border-radius: 8px; background: linear-gradient(90deg, var(--raised) 30%, var(--line) 50%, var(--raised) 70%) 0 0 / 300% 100%; animation: shine 1.6s linear infinite; }
+@keyframes appear { from { opacity: 0; } }
+@keyframes shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @keyframes rise { from { transform: translateY(40px); opacity: 0; } }
 @keyframes swap { from { transform: translateY(.18em); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { :root:not([data-motion=full]) *, :root:not([data-motion=full]) *::before { animation: none !important; transition: none !important; } }

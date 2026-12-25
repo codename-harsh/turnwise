@@ -30,7 +30,8 @@ export const syncTransport = (onClinic: (clinic: ClinicInfo) => void): Transport
 
 export interface DeskIdentity {
   clinic: ClinicInfo;
-  device: { id: string; clinicId: string; lane: string; name: string };
+  /** `role` is missing on a phone that was set up before roles existed. Those are owners. */
+  device: { id: string; clinicId: string; lane: string; name: string; role?: 'owner' | 'desk' };
 }
 
 const SILENT_MS = 40_000;

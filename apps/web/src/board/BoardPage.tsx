@@ -50,7 +50,7 @@ function Line({ queue }: { queue: QueueBoard }) {
         <p className="board-number" key={called?.calledAt}>{called?.label ?? '–'}</p>
       </section>
       <footer>
-        <div><p className="board-label">Next / अगला</p><p className="board-next">{queue.next.map((n) => <b key={n}>{n}</b>)}</p></div>
+        <div><p className="board-label">Next / अगला</p>{queue.next.length > 0 ? <p className="board-next">{queue.next.map((n) => <b key={n}>{n}</b>)}</p> : <p className="board-none">No one / कोई नहीं</p>}</div>
         {queue.skipped.length > 0 && <div><p className="board-label">Missed, please see the desk / छूट गए</p><p className="board-next missed">{queue.skipped.map((n) => <b key={n}>{n}</b>)}</p></div>}
       </footer>
     </>

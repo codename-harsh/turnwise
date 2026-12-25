@@ -5,6 +5,7 @@ import {
 import type { Clinics } from './clinics.ts';
 import type { Db } from './db.ts';
 import type { EventLog } from './log.ts';
+import { note, reason } from './logger.ts';
 
 export interface LiveSession {
   id: string;
@@ -23,7 +24,7 @@ export interface LiveSession {
   usedAt: number;
 }
 
-interface Head { doctor: string; average_minutes: number; clinic_id: string; name: string; join_code: string; last_seq: number | null; desk_seen_at: Date | string | null }
+interface Head { id: string; queue_id: string; doctor: string; average_minutes: number; clinic_id: string; name: string; join_code: string; last_seq: number | null; desk_seen_at: Date | string | null }
 export interface Listener { sessions: string[]; render: () => string | null; send: (data: string) => void }
 
 const COALESCE_MS = 60;
@@ -48,35 +49,44 @@ export class Live {
   /** `pollMs` is how fast a change made through another server is noticed. */
   constructor(private readonly db: Db, private readonly log: EventLog, private readonly clinics: Clinics, private readonly pollMs: number, private readonly beatMs: number) {}
 
-  async get(id: string): Promise<LiveSession | null> {
-    const [queue, day] = id.split(':') as [string, string];
-    const [head] = await this.db.query<Head>(
-      `SELECT q.doctor, q.average_minutes, q.clinic_id, c.name, c.join_code, s.last_seq, s.desk_seen_at
-       FROM queues q JOIN clinics c ON c.id = q.clinic_id LEFT JOIN sessions s ON s.id = $1 WHERE q.id = $2`, [id, queue]);
-    if (!head) return null;
-    let session = this.cache.get(id);
-    if (!session) {
-      const history = await this.log.history(queue, day);
-      session = this.cache.get(id) ?? {
-        id, day, queueId: queue, clinicId: head.clinic_id, clinic: { name: head.name, code: head.join_code, doctor: head.doctor }, averageMinutes: head.average_minutes,
-        history, events: new Map(), seq: 0, state: buildQueue([]), predictions: new Map(), deskSeenAt: null, usedAt: 0,
-      };
-      this.cache.set(id, session);
-    }
-    session.clinic = { name: head.name, code: head.join_code, doctor: head.doctor };
-    session.averageMinutes = head.average_minutes;
-    session.deskSeenAt = head.desk_seen_at === null ? null : new Date(head.desk_seen_at).getTime();
-    session.usedAt = Date.now();
-    if ((head.last_seq ?? 0) > session.seq) {
-      const newer = await this.log.after(id, session.seq);
-      for (const e of newer.events) { session.events.set(e.id, e); this.clock.observe(e.hlc); }
-      session.seq = Math.max(session.seq, newer.seq);
+  get = async (id: string): Promise<LiveSession | null> => (await this.getAll([id]))[0] ?? null;
+
+  /** Today's state of several queues. The number of queries does not grow with the number of doctors. */
+  async getAll(ids: string[]): Promise<LiveSession[]> {
+    if (ids.length === 0) return [];
+    const heads = await this.db.query<Head>(
+      `SELECT a.id, q.id AS queue_id, q.doctor, q.average_minutes, q.clinic_id, c.name, c.join_code, s.last_seq, s.desk_seen_at
+       FROM unnest($1::text[], $2::text[]) AS a(id, queue) JOIN queues q ON q.id = a.queue JOIN clinics c ON c.id = q.clinic_id LEFT JOIN sessions s ON s.id = a.id`,
+      [ids, ids.map((id) => id.split(':')[0])]);
+    const histories = await this.log.history(heads.filter((h) => !this.cache.has(h.id)).map((h) => h.id));
+    for (const head of heads) this.open(head, histories.get(head.id) ?? []);
+
+    const behind = heads.filter((h) => (h.last_seq ?? 0) > this.cache.get(h.id)!.seq);
+    const news = await this.log.after(behind.map((h) => ({ id: h.id, seq: this.cache.get(h.id)!.seq })));
+    for (const [id, { events, seq }] of news) {
+      const session = this.cache.get(id)!;
+      for (const e of events) { session.events.set(e.id, e); this.clock.observe(e.hlc); }
+      session.seq = Math.max(session.seq, seq);
       session.state = buildQueue(session.events.values());
       // Whoever reads the news first tells everyone. Leaving it to the poll would lose it: by then nothing looks new.
       this.changed(id);
     }
-    this.refresh(session);
-    return session;
+    const byId = new Map(heads.map((h) => [h.id, this.cache.get(h.id)!]));
+    byId.forEach((session) => this.refresh(session));
+    return ids.flatMap((id) => byId.get(id) ?? []);
+  }
+
+  /** Puts a session in the cache, or brings its names up to date. Two requests may arrive here for the same one. */
+  private open(head: Head, history: number[]): void {
+    const session: LiveSession = this.cache.get(head.id) ?? {
+      id: head.id, day: head.id.split(':')[1]!, queueId: head.queue_id, clinicId: head.clinic_id, history,
+      clinic: { name: '', code: '', doctor: '' }, averageMinutes: 0, events: new Map(), seq: 0, state: buildQueue([]), predictions: new Map(), deskSeenAt: null, usedAt: 0,
+    };
+    session.clinic = { name: head.name, code: head.join_code, doctor: head.doctor };
+    session.averageMinutes = head.average_minutes;
+    session.deskSeenAt = head.desk_seen_at === null ? null : new Date(head.desk_seen_at).getTime();
+    session.usedAt = Date.now();
+    this.cache.set(head.id, session);
   }
 
   private refresh(session: LiveSession): void {
@@ -119,7 +129,7 @@ export class Live {
     const clinic = await this.clinics.get(clinicId);
     if (!clinic) return null;
     const ids = clinic.queues.map((q) => sessionId(q.id, clinicDay(Date.now())));
-    await Promise.all(ids.map((id) => this.get(id)));
+    await this.getAll(ids);
     return ids;
   }
 
@@ -166,7 +176,7 @@ export class Live {
     if (this.timer || this.stopped || this.watchers.size === 0) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      void this.poll().catch((error) => console.error('could not check for changes', (error as Error).message)).finally(() => this.schedule());
+      void this.poll().catch((error) => note('error', 'poll_failed', { reason: reason(error) })).finally(() => this.schedule());
     }, this.pollMs);
   }
 
@@ -175,12 +185,12 @@ export class Live {
     // Times drift even when nobody presses anything, so now and then everyone gets a fresh view.
     if (++this.beats * this.pollMs >= this.beatMs) {
       this.beats = 0;
-      await Promise.all(ids.map((id) => this.get(id)));
+      await this.getAll(ids);
       return this.broadcast(ids);
     }
     const heads = await this.db.query<{ id: string; last_seq: number }>('SELECT id, last_seq FROM sessions WHERE id = ANY($1::text[])', [ids]);
     const behind = heads.filter((h) => h.last_seq > (this.cache.get(h.id)?.seq ?? 0)).map((h) => h.id);
-    await Promise.all(behind.map((id) => this.get(id)));
+    await this.getAll(behind);
   }
 
   forgetIdle(): void {

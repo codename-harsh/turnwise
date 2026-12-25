@@ -33,8 +33,9 @@ export async function queueStats(db: Db, log: EventLog, queueId: string, average
   const consults: number[] = [];
   const waits: number[] = [];
   let noShows = 0;
-  for (const { id } of sessions) {
-    const state = buildQueue((await log.after(id, 0)).events);
+  const days = await log.after(sessions.map(({ id }) => ({ id, seq: 0 })));
+  for (const { events } of days.values()) {
+    const state = buildQueue(events);
     consults.push(...state.consults);
     noShows += state.noShows;
     for (const t of state.tokens.values()) {

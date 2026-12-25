@@ -24,7 +24,7 @@ export default function ConnectPage({ code }: { code: string | undefined }) {
     <main className="connect" lang={lang}>
       <header><Link href="/" aria-label="Turnwise"><Logo /></Link><button className="lang" onClick={toggle} lang={lang === 'en' ? 'hi' : 'en'}>{lang === 'en' ? 'हिन्दी' : 'English'}</button></header>
       {following && <Link className="button wide" href={`/t/${following.link}`}>{t('backTo', { n: following.label })}, {following.clinic}</Link>}
-      {clinic ? <Clinic id={clinic.id} /> : code && !error ? <p className="muted">{t('loading')}</p> : <CodeForm error={error && t(error as 'noClinic' | 'tryAgain')} />}
+      {clinic ? <Clinic id={clinic.id} /> : code && !error ? <ClinicSkeleton label={t('loading')} /> : <CodeForm error={error && t(error as 'noClinic' | 'tryAgain')} />}
     </main>
   );
 }
@@ -54,7 +54,7 @@ function Clinic({ id }: { id: string }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  if (!data) return <p className="muted">{t('loading')}</p>;
+  if (!data) return <ClinicSkeleton label={t('loading')} />;
   const many = data.queues.length > 1;
   const queue = many ? data.queues.find((q) => q.id === chosen) : data.queues[0];
 
@@ -101,4 +101,8 @@ function Clinic({ id }: { id: string }) {
       <Link className="plain" href="/c">{t('otherClinic')}</Link>
     </>
   );
+}
+
+function ClinicSkeleton({ label }: { label: string }) {
+  return <div className="skeleton" role="status" aria-label={label}><i style={{ width: '70%', height: 58, marginTop: 12 }} /><i style={{ height: 118 }} /><i style={{ height: 104 }} /><i style={{ height: 50 }} /></div>;
 }
