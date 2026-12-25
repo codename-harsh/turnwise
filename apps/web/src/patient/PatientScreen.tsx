@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { leaveAt, type PatientView } from '@turnwise/core';
+import { clockDown, clockUp, leaveAt, STALE_MS, statusLine, waitText, type PatientView } from '@turnwise/core';
 import type { Key, Lang, Translate } from '../lib/i18n.ts';
-import { clockDown, clockUp } from '../lib/ui.tsx';
+import { Notice } from './Notice.tsx';
 import './patient.css';
 
 export type AlertState = 'off' | 'on' | 'blocked' | 'unsupported' | 'install' | 'failed';
@@ -15,11 +15,14 @@ interface Props {
   onTravel: (minutes: number) => void;
   onAction: (action: 'arrive' | 'leave') => void;
   alerts: AlertState;
-  onAlerts?: () => void;
+  /** Android can keep one notification up to date without a sound. An iPhone cannot. */
+  staysLive?: boolean;
+  onAlerts?: (on: boolean) => void;
 }
 
 const TRAVEL = [5, 10, 20, 30, 45, 60];
-const STALE_MS = 90_000;
+/** More stops than this do not fit a small phone. */
+const MAX_STOPS = 14;
 const ALERT_TEXT: Record<Exclude<AlertState, 'off'>, Key> = { on: 'alertsOn', blocked: 'alertsBlocked', unsupported: 'alertsNone', install: 'alertsInstall', failed: 'alertsFailed' };
 
 /** One question decides what is biggest on the screen: what should this patient do right now? */
@@ -38,11 +41,13 @@ function headline(view: PatientView, now: number, travel: number, t: Translate):
   return { lead: t('leaveAt'), big: clockDown(leave), help: range, tone: 'calm' };
 }
 
-export function PatientScreen({ view, now, lang, t, connected, travel, onTravel, onAction, alerts, onAlerts }: Props) {
+export function PatientScreen({ view, now, lang, t, connected, travel, onTravel, onAction, alerts, staysLive = true, onAlerts }: Props) {
   const [asking, setAsking] = useState(false);
   const h = headline(view, now, travel, t);
   const waiting = view.status === 'waiting' && !view.closed;
-  const ahead = view.prediction?.ahead ?? 0;
+  const p = view.prediction;
+  const ahead = p?.ahead ?? 0;
+  const line = statusLine(view, travel, lang, now);
   const offlineMinutes = view.deskSeenAt === null || now - view.deskSeenAt < STALE_MS ? 0 : Math.round((now - view.deskSeenAt) / 60_000);
 
   return (
@@ -59,27 +64,41 @@ export function PatientScreen({ view, now, lang, t, connected, travel, onTravel,
       {connected && waiting && offlineMinutes > 0 && <p className="note">{t('stale', { n: offlineMinutes })}</p>}
       {waiting && view.pausedUntil !== null && <p className="note">{t('doctorBack', { a: clockUp(view.pausedUntil) })}</p>}
 
-      {(waiting || view.status === 'serving') && (
-        <>
-          <div className="line" aria-hidden="true">{Array.from({ length: Math.min(ahead, 40) }, (_, i) => <i key={i} />)}<i className="me" /></div>
+      {waiting && p && (
+        <section className="track">
           <dl className="numbers">
             <div><dt>{t('now')}</dt><dd key={view.nowServing}>{view.nowServing ?? '–'}</dd></div>
-            <div><dt>{t('ahead')}</dt><dd key={ahead}>{ahead}</dd></div>
+            <div className="wait"><dt>{t('wait')}</dt><dd>{waitText(p.likely - now, lang)}</dd></div>
             <div className="mine"><dt>{t('you')}</dt><dd>{view.label}</dd></div>
           </dl>
-        </>
+          <div className="rail" aria-hidden="true">{Array.from({ length: Math.min(ahead, MAX_STOPS) }, (_, i) => <i key={i} />)}<i className="me" /></div>
+          <p className="ahead">{t('ahead', { n: ahead })}</p>
+        </section>
+      )}
+
+      {waiting && onAlerts && line && (alerts === 'off' || alerts === 'failed') && (
+        <section className="pin">
+          {staysLive ? <><h2>{t('pin')}</h2><Notice line={line} /><p>{t('pinHelp')}</p></> : <h2>{t('alertMe')}</h2>}
+          <button className="primary wide" onClick={() => onAlerts(true)}>{t('turnOn')}</button>
+        </section>
+      )}
+      {waiting && alerts !== 'off' && (
+        <p className="alert-state" role="status">
+          {t(alerts === 'on' && staysLive ? 'alertsLive' : ALERT_TEXT[alerts])}
+          {alerts === 'on' && onAlerts && <button className="plain" onClick={() => onAlerts(false)}>{t('turnOff')}</button>}
+        </p>
       )}
 
       {waiting && !view.arrived && (
+        <fieldset>
+          <legend>{t('travel')}</legend>
+          <div className="travel">
+            {TRAVEL.map((m) => <button key={m} aria-pressed={travel === m} onClick={() => onTravel(m)}>{m} <small>{t('minutes')}</small></button>)}
+          </div>
+        </fieldset>
+      )}
+      {waiting && !view.arrived && view.own && (
         <>
-          <fieldset>
-            <legend>{t('travel')}</legend>
-            <div className="travel">
-              {TRAVEL.map((m) => <button key={m} aria-pressed={travel === m} onClick={() => onTravel(m)}>{m} <small>{t('minutes')}</small></button>)}
-            </div>
-          </fieldset>
-          {onAlerts && (alerts === 'off' || alerts === 'failed') && <button className="primary wide" onClick={onAlerts}>{t('alertMe')}</button>}
-          {alerts !== 'off' && <p className="alert-state" role="status">{t(ALERT_TEXT[alerts])}</p>}
           <button className="wide" onClick={() => onAction('arrive')}>{t('reached')}</button>
           {asking
             ? <div className="ask"><p>{t('cancelSure')}</p><button onClick={() => { setAsking(false); onAction('leave'); }}>{t('yesCancel')}</button><button onClick={() => setAsking(false)}>{t('keep')}</button></div>

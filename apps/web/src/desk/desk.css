@@ -38,8 +38,8 @@
 .settings section { padding: 26px 0; border-bottom: 1px solid var(--line); display: grid; gap: 12px; justify-items: start; }
 .settings h2, .welcome h1 { font-size: 1.9rem; }
 .settings p { color: var(--muted); }
-.settings p b, .code { color: var(--ink); }
-.code { font-size: 1.5rem; font-weight: 700; letter-spacing: .12em; }
+.settings p b, .code, .join-code { color: var(--ink); }
+.code, .join-code { font-size: 1.5rem; font-weight: 700; letter-spacing: .12em; }
 .settings form, .settings dl, .devices { width: 100%; display: grid; gap: 14px; }
 .settings dl { gap: 0; }
 .settings dl div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }

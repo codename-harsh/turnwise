@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
-import { clinicDay, HLC_PATTERN, parseBody, type QueueEvent } from '@turnwise/core';
+import { clinicDay, HLC_PATTERN, parseBody, sessionId, tokenLabel, type QueueEvent } from '@turnwise/core';
 import { Alerts, webPushSender, type PushSender } from './alerts.ts';
 import { Clinics, type Device, type DoctorInput, type Pairing } from './clinics.ts';
 import type { Db } from './db.ts';
@@ -64,8 +64,8 @@ export async function createApp(options: AppOptions): Promise<App> {
     c.header('Referrer-Policy', 'no-referrer');
   });
 
-  const strict = async (c: Context, name: string, everyone?: number): Promise<void> => {
-    const max = options.strictLimit ?? 10;
+  const strict = async (c: Context, name: string, everyone?: number, perAddress = 10): Promise<void> => {
+    const max = options.strictLimit ?? perAddress;
     const ok = await limits.allow(name, options.clientAddress(c), max, 60) && (!everyone || await limits.allow(name, 'everyone', Math.max(everyone, max), 60));
     if (!ok) throw fail(429, 'Too many tries. Please wait a minute.');
   };
@@ -79,11 +79,12 @@ export async function createApp(options: AppOptions): Promise<App> {
     return { clinic, device };
   };
   const doctorOf = (input: Input): DoctorInput => ({ doctor: text(input, 'doctor', 80), averageMinutes: whole(input, 'averageMinutes', 1, 120) });
-  const tokenSession = async (token: string): Promise<LiveSession> => {
-    const found = await log.sessionOf(token);
-    const session = found ? await live.get(found) : null;
-    if (!session?.state.tokens.has(token)) throw fail(404, 'This token is not known yet.');
-    return session;
+  const openLink = async (c: Context): Promise<{ id: string; token: string; own: boolean; session: LiveSession }> => {
+    const id = idParam(c, 'link');
+    const found = await log.findLink(id);
+    const session = found ? await live.get(found.session) : null;
+    if (!found || !session?.state.tokens.has(found.token)) throw fail(404, 'This token is not known yet.');
+    return { id, token: found.token, own: found.own, session };
   };
 
   app.get('/api/health', async (c) => { await db.query('SELECT 1'); return c.json({ ok: true }); });
@@ -164,16 +165,34 @@ export async function createApp(options: AppOptions): Promise<App> {
 
   // Patients
 
-  app.get('/api/t/:token', async (c) => { const token = idParam(c, 'token'); return c.json(live.patient(await tokenSession(token), token)); });
-  app.post('/api/t/:token/action', async (c) => {
-    const token = idParam(c, 'token');
+  // A phone in the waiting room finds the clinic by its short code. One mobile network can put many patients behind one address.
+  app.get('/api/join/:code', async (c) => {
+    await strict(c, 'join', 600, 60);
+    const clinic = await clinics.findByCode(idParam(c, 'code', /^[A-Za-z]{5}$/));
+    if (!clinic) throw fail(404, 'No clinic has this code.');
+    return c.json({ id: clinic.id, name: clinic.name });
+  });
+  app.post('/api/follow', async (c) => {
+    await strict(c, 'follow', 600, 60);
+    const input = await readJson(c);
+    const queue = text(input, 'queue', 60);
+    const label = readLabel(text(input, 'number', 8));
+    const session = await live.get(sessionId(queue, clinicDay(Date.now())));
+    const token = session && [...session.state.tokens.values()].find((t) => t.label === label);
+    if (!token) throw fail(404, 'This number has not been given out today.');
+    if (token.status === 'done' || token.status === 'left') throw fail(409, 'This number is already finished.');
+    return c.json({ link: await log.follow(token.id) });
+  });
+
+  app.get('/api/t/:link', async (c) => { const { session, token, own } = await openLink(c); return c.json(live.patient(session, token, own)); });
+  app.post('/api/t/:link/action', async (c) => {
     const type = oneOf(await readJson(c), 'action', ['arrive', 'leave'] as const);
-    const session = await tokenSession(token);
+    const { session, token, own } = await openLink(c);
+    if (!own) throw fail(403, 'Only the link from the reception desk can do this.');
     if (session.day !== clinicDay(Date.now())) throw fail(409, 'This token is from another day.');
     return c.json(live.patient(await live.act(session.id, { type, token }), token));
   });
-  app.post('/api/t/:token/alerts', async (c) => {
-    const token = idParam(c, 'token');
+  app.post('/api/t/:link/alerts', async (c) => {
     const input = await readJson(c);
     const travelMinutes = whole(input, 'travelMinutes', 0, 240);
     const lang = oneOf(input, 'lang', ['hi', 'en'] as const);
@@ -181,16 +200,19 @@ export async function createApp(options: AppOptions): Promise<App> {
     const keys = (subscription.keys ?? {}) as Input;
     const endpoint = text(subscription, 'endpoint', 1_000);
     if (!isPushService(endpoint)) throw fail(400, 'Unsupported push service.');
-    const session = await tokenSession(token);
-    await alerts.subscribe(token, session.id, { endpoint, keys: { p256dh: text(keys, 'p256dh', 200), auth: text(keys, 'auth', 100) } }, travelMinutes, lang);
+    const { id, session, token } = await openLink(c);
+    await alerts.subscribe({ link: id, token, session: session.id, live: input.live === true, travelMinutes, lang, subscription: { endpoint, keys: { p256dh: text(keys, 'p256dh', 200), auth: text(keys, 'auth', 100) } } });
     background(alerts.run());
     return c.json({ ok: true });
   });
+  app.delete('/api/t/:link/alerts', async (c) => { await alerts.unsubscribe(idParam(c, 'link')); return c.json({ ok: true }); });
+  // The button on the notification: no more live line, but still "leave now" and "your turn".
+  app.post('/api/t/:link/alerts/quiet', async (c) => { await alerts.quiet(idParam(c, 'link')); return c.json({ ok: true }); });
   // An iPhone sends alerts only to pages on its Home Screen, and opens them at start_url. That must be this token.
-  app.get('/api/t/:token/manifest.webmanifest', (c) => {
-    const token = idParam(c, 'token');
+  app.get('/api/t/:link/manifest.webmanifest', (c) => {
+    const link = idParam(c, 'link');
     return c.body(JSON.stringify({
-      name: 'Turnwise token', short_name: 'My token', start_url: `/t/${token}`, scope: '/', display: 'standalone', background_color: '#0a0c0b', theme_color: '#0a0c0b',
+      name: 'Turnwise token', short_name: 'My token', start_url: `/t/${link}`, scope: '/', display: 'standalone', background_color: '#0a0c0b', theme_color: '#0a0c0b',
       icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }],
     }), 200, { 'Content-Type': 'application/manifest+json' });
   });
@@ -227,10 +249,9 @@ export async function createApp(options: AppOptions): Promise<App> {
     });
     return new Response(body, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' } });
   };
-  app.get('/api/t/:token/live', async (c) => {
-    const token = idParam(c, 'token');
-    const { id } = await tokenSession(token);
-    return stream({ sessions: [id], render: () => { const s = live.peek(id); return s ? JSON.stringify(live.patient(s, token)) : null; } });
+  app.get('/api/t/:link/live', async (c) => {
+    const { token, own, session: { id } } = await openLink(c);
+    return stream({ sessions: [id], render: () => { const s = live.peek(id); return s ? JSON.stringify(live.patient(s, token, own)) : null; } });
   });
   app.get('/api/live', async (c) => {
     const { clinicId } = await desk(c);
@@ -276,6 +297,12 @@ function readEvent(value: unknown, device: string, now: number): QueueEvent {
   if (!ok) throw fail(400, 'Invalid event.');
   // A desk with a fast clock must not report a consultation that ends in the future.
   return { id: e.id!, device, hlc: e.hlc!, at: Math.min(Math.round(e.at!), now), body };
+}
+
+/** People type what they see on the slip in many ways: 18, b-3, B3. */
+function readLabel(typed: string): string {
+  const [, lane = '', n] = /^([A-Z]{0,2})[\s-]*(\d{1,4})$/.exec(typed.toUpperCase()) ?? [];
+  return n ? tokenLabel(lane || 'A', Number(n)) : '';
 }
 
 /** A desk may come back after days offline, but it cannot write to any date it likes. */

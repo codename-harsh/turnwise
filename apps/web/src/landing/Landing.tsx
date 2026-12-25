@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'wouter';
+import { readFollowing } from '../lib/following.ts';
 import { Logo } from '../lib/ui.tsx';
-import { numberAt } from './number.ts';
+import { Notice } from '../patient/Notice.tsx';
+import { lineAt } from './number.ts';
 import type { Scene } from './scene.ts';
 import './landing.css';
 
@@ -21,17 +23,18 @@ const STAGES = [
 export default function Landing() {
   const root = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const counter = useRef<HTMLElement>(null);
+  const [notice, setNotice] = useState(() => lineAt(0));
+  const [following] = useState(readFollowing);
   const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   // A layout effect stops the drawing loop in the same moment React removes the page.
   useLayoutEffect(() => {
-    const page = root.current!, surface = canvas.current!, number = counter.current!;
+    const page = root.current!, surface = canvas.current!;
     const stages = [...page.querySelectorAll<HTMLElement>('.stage')];
     const film = page.querySelector<HTMLElement>('.film')!;
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
     let scene: Scene | undefined, frame = 0, progress = -1, closed = false, dirty = true, drawing = false;
-    let frames: number[] = [];
+    let frames: number[] = [], shownLine = '';
     document.documentElement.dataset.motion = motion ? 'full' : 'calm';
 
     const target = () => Math.min(1, Math.max(0, scrollY / Math.max(1, film.offsetHeight - innerHeight)));
@@ -48,7 +51,8 @@ export default function Landing() {
       });
       const past = scrollY > film.offsetHeight - innerHeight * 0.4;
       page.classList.toggle('past', past);
-      number.textContent = String(numberAt(p));
+      const next = lineAt(p), text = next.line.title + next.line.body;
+      if (text !== shownLine) { shownLine = text; setNotice(next); }
     };
 
     const loop = (time: number) => {
@@ -119,38 +123,52 @@ export default function Landing() {
         <Logo />
         <nav>
           <button className="motion" aria-pressed={motion} onClick={() => setMotion(!motion)}>Motion {motion ? 'on' : 'off'}</button>
-          <Link href="/demo" className="button primary">Try the demo</Link>
+          {!__PREVIEW__ && <Link href="/desk" className="button">For clinics</Link>}
         </nav>
       </header>
 
       <div className="film">
         <div className="view" aria-hidden="true"><canvas ref={canvas} /></div>
+        <div className="live" aria-hidden="true"><Notice {...notice} /><p>On your phone</p></div>
         <div className="stages">
           <section className="stage">
-            <h1>Wait at home.</h1>
-            <p>Turnwise watches the clinic queue and tells each patient when to leave.</p>
-            <div className="actions"><Link href="/demo" className="button primary">Try the demo</Link>{!__PREVIEW__ && <Link href="/desk" className="button">Open a desk</Link>}</div>
+            <h1>Skip the waiting room.</h1>
+            <p>Your token number, live at the top of your phone. It rings when it is time to leave home.</p>
+            <div className="actions">
+              {!__PREVIEW__ && (following
+                ? <Link href={`/t/${following.link}`} className="button primary">Back to token {following.label}</Link>
+                : <Link href="/c" className="button primary">Connect to my clinic</Link>)}
+              <Link href="/demo" className={__PREVIEW__ ? 'button primary' : 'button'}>Try the demo</Link>
+            </div>
           </section>
           <section className="stage">
-            <h2>Every chair is someone’s evening.</h2>
-            <p>So the chairs empty, and the queue keeps its order.</p>
+            <h2>Take a token. Go home.</h2>
+            <p>Scan the QR at the reception desk and type your number. That is all. No app, no account.</p>
           </section>
           <section className="stage">
-            <h2>The queue moves. Life does too.</h2>
-            <p>Dinner, homework, one more hour at the shop. Nobody has to watch a number.</p>
+            <h2>Your number comes with you.</h2>
+            <p>Who is with the doctor, how long you still have, how many are ahead. It keeps itself up to date.</p>
           </section>
           <section className="stage">
-            <h2>One line on your phone.</h2>
-            <p>It learns how long this doctor really takes, adds your travel time, and picks the minute.</p>
+            <h2>It says when to leave.</h2>
+            <p>It learns how long this doctor really takes and adds your travel time.</p>
           </section>
           <section className="stage">
-            <h2>Then you go.</h2>
-            <p>The clinic presses one button: Next. It works without internet.</p>
-            <div className="actions"><Link href="/demo" className="button primary">Run the clinic yourself</Link></div>
+            <h2>Walk in near your turn.</h2>
+            <p>You skip the hours in a chair, not your place in the line.</p>
+            <div className="actions"><Link href="/demo" className="button primary">Try it with two phones</Link></div>
           </section>
         </div>
-        <p className="counter" aria-hidden="true"><span>Now with the doctor</span><b ref={counter}>{numberAt(0)}</b></p>
       </div>
+
+      <section className="clinic">
+        <h2>For the clinic, it is one button.</h2>
+        <div className="press" aria-hidden="true"><b>Next</b><span>Call 13</span></div>
+        <div>
+          <p>The reception desk presses Next. Every patient’s phone and the waiting room screen follow. It runs on any phone or computer with a browser, in Hindi and English, and it is free.</p>
+          {!__PREVIEW__ && <Link href="/desk" className="button">Open a desk</Link>}
+        </div>
+      </section>
 
       <section className="proof">
         <h2>Two phones, no internet, one queue.</h2>
@@ -169,8 +187,8 @@ export default function Landing() {
       </section>
 
       <footer className="end">
-        <h2>Press Next.</h2>
-        <Link href="/demo" className="button primary">Try the demo</Link>
+        <h2>Wait at home.</h2>
+        <div className="actions">{!__PREVIEW__ && <Link href="/c" className="button primary">Connect to my clinic</Link>}<Link href="/demo" className="button">Try the demo</Link></div>
         <p>Turnwise is a student project by Harshvardhan Singh. <a href="https://github.com/codename-harsh" rel="noreferrer">github.com/codename-harsh</a></p>
       </footer>
     </main>

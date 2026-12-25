@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
-import type { ClinicInfo, Desk, QueueInfo } from '@turnwise/core';
+import { clock, type ClinicInfo, type Desk, type QueueInfo } from '@turnwise/core';
 import { api, type DeskIdentity } from '../lib/api.ts';
 import { useLang } from '../lib/i18n.ts';
-import { clock } from '../lib/ui.tsx';
+import { Qr } from '../lib/ui.tsx';
 
 interface Accuracy { samples: number; errorMinutes: number | null; simpleGuessErrorMinutes: number | null; insideRangePercent: number | null; calledTooEarlyPercent: number | null }
 interface Stats {
@@ -41,6 +41,13 @@ export function Settings({ desk, queue, identity, onClinic, onForget }: Props) {
   return (
     <div className="settings">
       {message && <p className="error" role="status">{message}</p>}
+
+      <section>
+        <h2>Let patients connect</h2>
+        <p>Put this QR at the reception desk. A patient scans it, types the token number, and sees the queue live. Without a camera, the code <span className="join-code">{clinic.code}</span> works on {location.host}/c.</p>
+        <Qr value={`${location.origin}/c/${clinic.code}`} label="QR code for patients" />
+        <a className="button primary" href={`/c/${clinic.code}/poster`} target="_blank" rel="noreferrer">Print the poster</a>
+      </section>
 
       <section>
         <h2>Waiting room screen</h2>

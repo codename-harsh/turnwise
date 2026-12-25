@@ -10,6 +10,9 @@ const PAIR_CODE_MINUTES = 10;
 export const MAX_DOCTORS = 12;
 /** Secrets are long and random, so a fast hash is enough. Only the hash is stored. */
 export const hash = (secret: string): string => createHash('sha256').update(secret).digest('hex');
+/** No letters that look like another one. Letters only, so nobody mixes it up with a desk's six-digit code. */
+const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+const newCode = (): string => Array.from({ length: 5 }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join('');
 const newSecret = (): string => randomBytes(32).toString('base64url');
 
 export class Clinics {
@@ -20,13 +23,20 @@ export class Clinics {
     // Groups of five are easier to copy onto paper.
     const recoveryKey = newId(25).match(/.{5}/g)!.join('-');
     return this.db.transaction(async (query) => {
-      await query('INSERT INTO clinics (id, name, recovery_hash) VALUES ($1, $2, $3)', [id, name, hash(recoveryKey)]);
+      const taken = async () => (await query('INSERT INTO clinics (id, name, recovery_hash, join_code) VALUES ($1, $2, $3, $4) ON CONFLICT (join_code) DO NOTHING RETURNING 1',
+        [id, name, hash(recoveryKey), newCode()])).length === 0;
+      while (await taken());
       await insertQueue(query, id, doctor);
       return { ...(await this.addDevice(query, id, deviceName)), recoveryKey };
     });
   }
 
   get = (id: string): Promise<ClinicInfo | null> => readClinic(this.db.query, id);
+
+  async findByCode(code: string): Promise<ClinicInfo | null> {
+    const [row] = await this.db.query<{ id: string }>('SELECT id FROM clinics WHERE join_code = $1', [code.toUpperCase()]);
+    return row ? this.get(row.id) : null;
+  }
 
   async rename(id: string, name: string): Promise<void> {
     await this.db.query('UPDATE clinics SET name = $2 WHERE id = $1', [id, name]);
@@ -105,7 +115,7 @@ export class Clinics {
 }
 
 async function readClinic(query: Query, id: string, lock = false): Promise<ClinicInfo | null> {
-  const [clinic] = await query<{ id: string; name: string }>(`SELECT id, name FROM clinics WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
+  const [clinic] = await query<{ id: string; name: string; code: string }>(`SELECT id, name, join_code AS code FROM clinics WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
   if (!clinic) return null;
   const queues = await query<QueueInfo>(
     'SELECT id, doctor, average_minutes AS "averageMinutes" FROM queues WHERE clinic_id = $1 AND removed_at IS NULL ORDER BY created_at, id', [id]);

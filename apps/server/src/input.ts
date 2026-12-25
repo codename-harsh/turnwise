@@ -31,8 +31,8 @@ export function oneOf<T extends string>(input: Input, key: string, allowed: read
   return input[key] as T;
 }
 
-export function idParam(c: Context, key: string): string {
+export function idParam(c: Context, key: string, shape = /^[\w-]{6,64}$/): string {
   const value = c.req.param(key) ?? '';
-  if (!/^[\w-]{6,64}$/.test(value)) throw fail(404, 'Not found.');
+  if (!shape.test(value)) throw fail(404, 'Not found.');
   return value;
 }

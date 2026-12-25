@@ -15,3 +15,9 @@
 .phone .big.long { font-size: clamp(2.8rem, 6vw, 4rem); }
 .phone .answer { padding-top: 14px; }
 .demo-note { margin-top: 24px; color: var(--muted); font-size: .95rem; }
+.pinned { padding: 14px 14px 0; }
+.pinned p { margin-top: 6px; font-size: .9rem; color: var(--muted); text-align: center; }
+.pinned-top { position: sticky; top: 10px; z-index: 2; margin-bottom: 16px; }
+.pinned-top .notice { box-shadow: 0 10px 30px rgb(0 0 0 / .55); }
+@media (min-width: 980px) { .pinned-top { display: none; } }
+@media (max-width: 979px) { .pinned { display: none; } }

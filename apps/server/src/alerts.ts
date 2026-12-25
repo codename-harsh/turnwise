@@ -1,15 +1,25 @@
 import { generateRequestDetails, generateVAPIDKeys, type PushSubscription } from 'web-push';
-import { leaveAt, type Prediction, type Token } from '@turnwise/core';
+import { leaveAt, statusLine, type Lang, type Prediction, type Token } from '@turnwise/core';
 import type { Db } from './db.ts';
 import type { Live, LiveSession } from './live.ts';
 
 export type AlertKind = 'leave' | 'turn' | 'missed';
-export type Lang = 'hi' | 'en';
-export interface PushMessage { title: string; body: string; url: string; tag: string }
+export interface PushMessage {
+  title: string; body: string; url: string; tag: string;
+  /** Rings and vibrates. The live line changes without a sound. */
+  loud: boolean;
+  /** Push services may deliver out of order. The phone keeps the newest. */
+  at: number;
+  /** Drawn into the small icon at the top of the phone. */
+  number: string | null;
+  /** Label of the button that stops the live line. */
+  quiet: string;
+}
 /** Resolves to false when the phone has unsubscribed for good. */
 export type PushSender = (subscription: PushSubscription, message: PushMessage) => Promise<boolean>;
 
-interface AlertRow { token_id: string; session_id: string; subscription: PushSubscription; travel_minutes: number; lang: Lang; sent: AlertKind[] }
+interface AlertRow { link: string; token_id: string; session_id: string; subscription: PushSubscription; travel_minutes: number; lang: Lang; sent: AlertKind[]; live: boolean; shown: string | null }
+export interface Subscriber { link: string; token: string; session: string; subscription: PushSubscription; travelMinutes: number; lang: Lang; live: boolean }
 
 export function dueAlert(token: Token, prediction: Prediction | undefined, travelMinutes: number, sent: readonly AlertKind[], now: number): AlertKind | null {
   const once = (kind: AlertKind): AlertKind | null => (sent.includes(kind) ? null : kind);
@@ -32,6 +42,8 @@ const TEXT: Record<Lang, Record<AlertKind, (label: string, ahead: number) => [st
   },
 };
 
+const QUIET: Record<Lang, string> = { en: 'Stop live updates', hi: 'लाइव अपडेट बंद करें' };
+
 const LEASE_SECONDS = 30;
 
 export class Alerts {
@@ -40,11 +52,20 @@ export class Alerts {
 
   constructor(private readonly db: Db, private readonly live: Live, private readonly send: PushSender) {}
 
-  async subscribe(token: string, session: string, subscription: PushSubscription, travelMinutes: number, lang: Lang): Promise<void> {
+  async subscribe({ link, token, session, subscription, travelMinutes, lang, live }: Subscriber): Promise<void> {
     await this.db.query(
-      `INSERT INTO alerts (token_id, session_id, subscription, travel_minutes, lang) VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (token_id) DO UPDATE SET subscription = EXCLUDED.subscription, travel_minutes = EXCLUDED.travel_minutes, lang = EXCLUDED.lang`,
-      [token, session, JSON.stringify(subscription), travelMinutes, lang]);
+      `INSERT INTO alerts (link, token_id, session_id, subscription, travel_minutes, lang, live) VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (link) DO UPDATE SET subscription = EXCLUDED.subscription, travel_minutes = EXCLUDED.travel_minutes,
+         lang = EXCLUDED.lang, live = EXCLUDED.live, shown = NULL`,
+      [link, token, session, JSON.stringify(subscription), travelMinutes, lang, live]);
+  }
+
+  async unsubscribe(link: string): Promise<void> {
+    await this.db.query('DELETE FROM alerts WHERE link = $1', [link]);
+  }
+
+  async quiet(link: string): Promise<void> {
+    await this.db.query('UPDATE alerts SET live = false WHERE link = $1', [link]);
   }
 
   /** Sends every alert that is due. */
@@ -78,28 +99,50 @@ export class Alerts {
   /**
    * An alert is marked as sent only after the push service takes it, so a crash in between
    * repeats it instead of losing it. The lease keeps two servers from sending it together.
-   * A repeat carries the same tag, so the phone replaces the first notification.
    */
   private async check(row: AlertRow, session: LiveSession): Promise<void> {
     const token = session.state.tokens.get(row.token_id);
     if (!token) return;
     const prediction = session.predictions.get(token.id);
     const kind = dueAlert(token, prediction, row.travel_minutes, row.sent, Date.now());
-    if (!kind) return;
+    if (!kind) return this.updateLine(row, session);
     const leased = await this.db.query(
       `UPDATE alerts SET leased_until = now() + interval '${LEASE_SECONDS} seconds'
-       WHERE token_id = $1 AND NOT ($2 = ANY(sent)) AND (leased_until IS NULL OR leased_until < now()) RETURNING 1`, [token.id, kind]);
+       WHERE link = $1 AND NOT ($2 = ANY(sent)) AND (leased_until IS NULL OR leased_until < now()) RETURNING 1`, [row.link, kind]);
     if (leased.length === 0) return;
     const [title, body] = TEXT[row.lang][kind](token.label, prediction?.ahead ?? 0);
     try {
-      const alive = await this.send(row.subscription, { title, body, url: `/t/${token.id}`, tag: `${token.id}-${kind}` });
-      if (alive) await this.db.query('UPDATE alerts SET sent = array_append(sent, $2), leased_until = NULL WHERE token_id = $1', [token.id, kind]);
-      else await this.db.query('DELETE FROM alerts WHERE token_id = $1', [token.id]);
+      const alive = await this.send(row.subscription, message(row, session, title, body, true));
+      if (alive) await this.db.query('UPDATE alerts SET sent = array_append(sent, $2), leased_until = NULL WHERE link = $1', [row.link, kind]);
+      else await this.unsubscribe(row.link);
     } catch (error) {
-      await this.db.query('UPDATE alerts SET leased_until = NULL WHERE token_id = $1', [token.id]);
+      await this.db.query('UPDATE alerts SET leased_until = NULL WHERE link = $1', [row.link]);
       throw error;
     }
   }
+
+  /** Keeps one notification current: the number with the doctor, the wait, and when to leave. */
+  private async updateLine(row: AlertRow, session: LiveSession): Promise<void> {
+    const view = row.live ? this.live.patient(session, row.token_id) : null;
+    const line = view && statusLine(view, row.travel_minutes, row.lang, Date.now());
+    if (!line) return;
+    const text = `${line.title}\n${line.body}`;
+    // Whoever changes the row sends the text. Everyone else finds it already changed.
+    const mine = await this.db.query('UPDATE alerts SET shown = $2 WHERE link = $1 AND live AND shown IS DISTINCT FROM $2 RETURNING 1', [row.link, text]);
+    if (mine.length === 0) return;
+    try {
+      if (!(await this.send(row.subscription, message(row, session, line.title, line.body, false)))) await this.unsubscribe(row.link);
+    } catch (error) {
+      await this.db.query('UPDATE alerts SET shown = NULL WHERE link = $1', [row.link]);
+      throw error;
+    }
+  }
+}
+
+/** Every message about a token has the same tag, so the phone never shows more than one. */
+function message(row: AlertRow, { state }: LiveSession, title: string, body: string, loud: boolean): PushMessage {
+  const number = state.current ? state.tokens.get(state.current)!.label : null;
+  return { title, body, loud, number, url: `/t/${row.link}`, tag: row.link, at: Date.now(), quiet: row.live ? QUIET[row.lang] : '' };
 }
 
 /** The key pair is created once and kept in the database, so there is nothing to configure. */
@@ -110,7 +153,9 @@ export async function webPushSender(db: Db, contact: string): Promise<{ publicKe
     publicKey: keys.publicKey,
     async send(subscription, message) {
       const { endpoint, method, headers, body } = generateRequestDetails(subscription, JSON.stringify(message), {
-        vapidDetails: { subject: contact, publicKey: keys.publicKey, privateKey: keys.privateKey }, TTL: 20 * 60, urgency: 'high',
+        vapidDetails: { subject: contact, publicKey: keys.publicKey, privateKey: keys.privateKey }, TTL: 20 * 60,
+        // A phone that was off should get only the newest line, and a line is no reason to wake a sleeping phone.
+        ...(message.loud ? { urgency: 'high' } : { urgency: 'normal', topic: message.tag }),
       });
       const { 'Content-Length': _length, ...rest } = headers as Record<string, string>;
       const response = await fetch(endpoint, { method, headers: rest, body: body as Uint8Array<ArrayBuffer>, signal: AbortSignal.timeout(10_000) });

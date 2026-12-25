@@ -10,6 +10,8 @@ const Landing = lazy(() => import('./landing/Landing.tsx'));
 const Demo = lazy(() => import('./demo/Demo.tsx'));
 const DeskPage = __PREVIEW__ ? Demo : lazy(() => import('./desk/DeskPage.tsx'));
 const PatientPage = lazy(() => import('./patient/PatientPage.tsx'));
+const ConnectPage = lazy(() => import('./connect/ConnectPage.tsx'));
+const PosterPage = lazy(() => import('./connect/PosterPage.tsx'));
 const BoardPage = lazy(() => import('./board/BoardPage.tsx'));
 
 const preview = __PREVIEW__ ? memoryLocation({ path: location.hash === '#demo' ? '/demo' : '/' }) : undefined;
@@ -30,6 +32,8 @@ function App() {
           <Route path="/demo"><Demo /></Route>
           <Route path="/desk"><DeskPage /></Route>
           <Route path="/t/:token">{(p) => <PatientPage key={p.token} token={p.token} />}</Route>
+          <Route path="/c/:code/poster">{(p) => <PosterPage code={p.code} />}</Route>
+          <Route path="/c/:code?">{(p) => <ConnectPage key={p.code} code={p.code} />}</Route>
           <Route path="/tv/:clinic">{(p) => <BoardPage key={p.clinic} clinic={p.clinic} />}</Route>
           <Route><main className="lost"><h1>Page not found</h1><a className="button" href="/">Go to Turnwise</a></main></Route>
         </Switch>

@@ -1,0 +1,8 @@
+.notice { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 12px; align-items: center; padding: 13px 16px; border-radius: 20px; background: #232a27; color: #ecebe5; border: 1px solid #38423d; text-align: left; transition: background-color .3s, color .3s; }
+.notice i { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; background: var(--mint); color: #04130c; font-style: normal; font-stretch: 75%; font-weight: 800; font-size: 1.35rem; line-height: 1; }
+.notice b, .notice span { display: block; font-variant-numeric: tabular-nums; }
+.notice b { font-weight: 700; font-size: 1.05rem; line-height: 1.3; }
+.notice span { font-size: .95rem; line-height: 1.4; color: #b9c1bd; }
+.notice.go { background: var(--mint); border-color: var(--mint); color: #04130c; }
+.notice.go span { color: #0b4a31; }
+.notice.go i { background: #04130c; color: var(--mint); }

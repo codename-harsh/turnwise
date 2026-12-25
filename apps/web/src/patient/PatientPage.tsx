@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { PatientView } from '@turnwise/core';
 import { api, useLive } from '../lib/api.ts';
+import { saveFollowing } from '../lib/following.ts';
 import { useLang } from '../lib/i18n.ts';
 import { useNow } from '../lib/ui.tsx';
-import { currentAlertState, turnOnAlerts } from './alerts.ts';
+import { currentAlertState, staysLive, turnOffAlerts, turnOnAlerts } from './alerts.ts';
 import { PatientScreen, type AlertState } from './PatientScreen.tsx';
 
 const DEFAULT_TRAVEL = 20;
@@ -19,6 +20,9 @@ export default function PatientPage({ token }: { token: string }) {
   useEffect(() => { if (data) setOffset(data.serverTime - Date.now()); }, [data]);
   const now = useNow(5_000) + offset;
 
+  const label = data?.label, clinicName = data?.clinic.name, over = data?.status === 'done' || data?.status === 'left';
+  useEffect(() => { if (label && clinicName) saveFollowing(over ? null : { link: token, label, clinic: clinicName }); }, [token, label, clinicName, over]);
+
   // On an iPhone the page must be on the Home Screen to get alerts, and has to open this token there.
   useEffect(() => {
     const link = document.querySelector<HTMLLinkElement>('link[rel=manifest]');
@@ -31,6 +35,9 @@ export default function PatientPage({ token }: { token: string }) {
     const result = await turnOnAlerts(token, minutes, lang);
     if (result === 'on') write('turnwise-alert', token);
     setAlerts(result);
+  };
+  const disable = async () => {
+    try { await turnOffAlerts(token); write('turnwise-alert', ''); setAlerts('off'); } catch { setFailed(true); }
   };
   const changeTravel = (minutes: number) => {
     setTravel(minutes);
@@ -47,7 +54,7 @@ export default function PatientPage({ token }: { token: string }) {
       <button className="lang" onClick={toggle} lang={lang === 'en' ? 'hi' : 'en'}>{lang === 'en' ? 'हिन्दी' : 'English'}</button>
       {failed && <p className="note" role="alert">{t('tryAgain')}</p>}
       {data
-        ? <PatientScreen {...{ view: data, now, lang, t, connected, travel, alerts }} onTravel={changeTravel} onAction={(a) => void act(a)} onAlerts={() => void enable()} />
+        ? <PatientScreen {...{ view: data, now, lang, t, connected, travel, alerts, staysLive }} onTravel={changeTravel} onAction={(a) => void act(a)} onAlerts={(on) => void (on ? enable() : disable())} />
         : <div className="patient quiet" lang={lang}><div className="answer"><p className="big long">{missing ? t('unknown') : t('loading')}</p>{missing && <p className="help">{t('unknownHelp')}</p>}</div></div>}
     </main>
   );

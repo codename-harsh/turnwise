@@ -2,7 +2,7 @@
 
 **Know when to leave. Skip the wait.**
 
-Turnwise is a live queue for small clinics. The reception desk presses one button, *Next*. Each patient has a private link that says when to leave home, based on how long this doctor really takes and how far away the patient is.
+Turnwise is a live queue for small clinics. The reception desk presses one button, *Next*. Each patient sees the current number, their wait and when to leave home in one notification that stays at the top of the phone and keeps itself up to date.
 
 **Live: [turnwise-app.vercel.app](https://turnwise-app.vercel.app)** · [demo without an account](https://turnwise-app.vercel.app/demo)
 
@@ -28,7 +28,9 @@ Without `DATABASE_URL` the data goes into `./data`. The production build with a 
 ## What it does
 
 - **Desk:** Next, new token, urgent token, did not come, bring back, undo, doctor away. Hindi and English. QR code and WhatsApp link for each token.
-- **Patient:** when to leave, a range for the turn, people ahead, "I have reached", cancel, and an alert that arrives with the page closed.
+- **Connect:** a patient scans the poster at the desk, or types the clinic's five letters, and enters the token number. The desk can also share a private link that may cancel the token or say "I have reached".
+- **Live notification:** `25 min · Now 13 · You 18`, updated in silence. It rings only for "time to leave" and "your turn". The small icon at the top of the phone is the current number.
+- **Patient page:** when to leave, a range for the turn, people ahead, "I have reached", cancel, and an alert that arrives with the page closed.
 - **Waiting room screen:** every doctor's current number, spoken in Hindi and English.
 - **Several doctors:** up to 12 in one clinic, each with their own queue and their own speed.
 - **Several desks:** a second phone joins with a six-digit code. Both can work offline and still end up with the same queue.
@@ -73,5 +75,6 @@ To host it yourself on one machine, use the Docker image instead.
 ## Limits today
 
 - Predictions have only been tested on invented data. Real accuracy will come from the first clinic.
-- On iPhone, alerts work only after the page is added to the Home Screen.
+- On iPhone, alerts work only after the page is added to the Home Screen, and the live line is off, because an iPhone would ring for every update.
+- A website cannot make a notification that refuses to be swiped away. If it is swiped, it comes back with the next change. The button on it stops the live line.
 - The live site uses free plans. An edge worker lives 150 seconds, so open pages reconnect about every two minutes. Supabase may pause a free project after a week with little use.

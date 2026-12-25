@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { BoardView, QueueBoard } from '@turnwise/core';
+import { clock, type BoardView, type QueueBoard } from '@turnwise/core';
 import { useLive } from '../lib/api.ts';
-import { clock, useNow } from '../lib/ui.tsx';
+import { Qr, useNow } from '../lib/ui.tsx';
 import './board.css';
 
 export default function BoardPage({ clinic }: { clinic: string }) {
@@ -13,11 +13,11 @@ export default function BoardPage({ clinic }: { clinic: string }) {
   useEffect(() => {
     if (!data) return;
     const previous = last.current;
-    last.current = new Map(data.queues.map((q) => [q.doctor, q.nowServing?.calledAt ?? 0]));
+    last.current = new Map(data.queues.map((q) => [q.id, q.nowServing?.calledAt ?? 0]));
     // Stay silent for numbers that were already there when the screen opened.
     if (!previous || !voice) return;
     for (const q of data.queues) {
-      if (q.nowServing && q.nowServing.calledAt !== previous.get(q.doctor)) announce(q.nowServing.label, data.queues.length > 1 ? q.doctor : '');
+      if (q.nowServing && q.nowServing.calledAt !== previous.get(q.id)) announce(q.nowServing.label, data.queues.length > 1 ? q.doctor : '');
     }
   }, [data, voice]);
 
@@ -33,7 +33,7 @@ export default function BoardPage({ clinic }: { clinic: string }) {
   const many = data.queues.length > 1;
   return (
     <main className={many ? 'board many' : 'board'}>
-      <header><p>{data.clinic}{!many && <span>{data.queues[0]?.doctor}</span>}</p><time>{clock(now)}</time></header>
+      <header><p>{data.clinic}{!many && <span>{data.queues[0]?.doctor}</span>}</p><div className="board-join"><p>Follow on your phone<br /><span lang="hi">फ़ोन पर देखें</span></p><Qr value={`${location.origin}/c/${data.code}`} label="Scan to follow the queue on your phone" /><time>{clock(now)}</time></div></header>
       {many ? <div className="board-grid">{data.queues.map((q, i) => <article key={i}><h2>{q.doctor}</h2><Line queue={q} /></article>)}</div> : data.queues[0] && <Line queue={data.queues[0]} />}
       <button className="voice" aria-pressed={voice} onClick={() => { setVoice(!voice); if (!voice) announce(data.queues[0]?.nowServing?.label ?? '1', ''); }}>{voice ? 'Voice is on' : 'Turn on voice'}</button>
       {!connected && <p className="board-off">No connection. Numbers may be old.</p>}

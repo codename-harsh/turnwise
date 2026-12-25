@@ -84,6 +84,30 @@ try {
   await shot(tv.page, 'tv');
   step('patient page and TV update live');
 
+  // Somebody without the private link: poster, code, token number.
+  const relative = await phone('relative');
+  await a.page.getByRole('button', { name: 'Setup' }).click();
+  const joinCode = await a.page.locator('.join-code').innerText();
+  await a.page.getByRole('button', { name: 'Desk', exact: true }).click();
+  await relative.page.goto(url);
+  await relative.page.getByRole('link', { name: 'Connect to my clinic' }).first().click();
+  await relative.page.getByLabel('Clinic code').fill(joinCode.toLowerCase());
+  await shot(relative.page, 'connect-code');
+  await press(relative.page, 'Connect');
+  await eventually(() => relative.page.locator('.lines b').innerText(), '2', 'the clinic page shows the number');
+  await shot(relative.page, 'connect-clinic');
+  await relative.page.getByLabel('Your token number').fill('6');
+  await press(relative.page, 'Follow my number');
+  await eventually(() => relative.page.locator('.numbers dd').allInnerTexts().then((n) => [n[0], n[2]].join(' ')), '2 6', 'the relative sees both numbers');
+  assert.equal(await relative.page.getByRole('button', { name: 'I am not coming' }).count(), 0, 'a typed number cannot cancel a token');
+  await shot(relative.page, 'connect-follow');
+  await relative.page.goto(`${url}/c/${joinCode}/poster`);
+  await relative.page.getByText('Sample Clinic').waitFor();
+  await shot(relative.page, 'poster');
+  await relative.page.goto(url);
+  await relative.page.getByRole('link', { name: 'Back to token 6' }).waitFor();
+  step('poster code, token number, live view, and the way back');
+
   // Offline: both desks press Next, desk A even reloads the page.
   await a.page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await a.context.setOffline(true);
@@ -125,10 +149,10 @@ try {
 
   // The patient acts.
   await patient.page.getByRole('button', { name: /^60/ }).click();
-  await patient.page.getByText('Leave now').waitFor();
+  await patient.page.getByText('Leave now', { exact: true }).waitFor();
   await shot(patient.page, 'patient-go');
   await patient.page.getByRole('button', { name: 'हिन्दी' }).click();
-  await patient.page.getByText('अभी निकलिए').waitFor();
+  await patient.page.getByText('अभी निकलिए', { exact: true }).waitFor();
   await shot(patient.page, 'patient-hindi');
   await patient.page.getByRole('button', { name: 'English' }).click();
   await press(patient.page, 'I have reached');
@@ -169,25 +193,35 @@ try {
   const registered = new Promise<string>((resolve) => cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => { const r = e.registrations[0]; if (r) resolve(r.registrationId); }));
   await cdp.send('ServiceWorker.enable');
   await patient.page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
-  const message = { title: 'Time to leave', body: 'Token 7', url: new URL(link).pathname, tag: 'x' };
-  for (let i = 0; i < 2; i++) await cdp.send('ServiceWorker.deliverPushMessage', { origin: url, registrationId: await registered, data: JSON.stringify(message) });
-  await eventually(() => patient.page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.title).join()), 'Time to leave', 'a repeated push shows one notification');
-  step('a push message shows one notification, even when it arrives twice');
+  const push = async (title: string, at: number, loud: boolean) => cdp.send('ServiceWorker.deliverPushMessage', {
+    origin: url, registrationId: await registered, data: JSON.stringify({ title, body: 'Token 7', url: new URL(link).pathname, tag: 'x', at, loud, number: '13', quiet: 'Stop' }),
+  });
+  const shown = () => patient.page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => `${n.title}, ${n.silent ? 'silent' : 'rings'}, ${(n as Notification & { badge: string }).badge.slice(0, 14)}`).join());
+  await push('25 min', 100, false);
+  await eventually(shown, '25 min, silent, data:image/png', 'the live line is silent and carries the number');
+  await push('20 min', 200, false); await push('20 min', 200, false);
+  await eventually(shown, '20 min, silent, data:image/png', 'a new line replaces the old one');
+  await push('25 min', 100, false);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(await shown(), '20 min, silent, data:image/png', 'a late old line is ignored');
+  await push('Time to leave', 300, true);
+  await eventually(shown, 'Time to leave, rings, data:image/png', 'an important alert rings in the same place');
+  step('one notification stays current, in silence, and rings only when it matters');
 
   // Landing page to demo and back, by clicking.
   const visitor = await phone('visitor', { reducedMotion: 'reduce' });
   await visitor.page.goto(url);
-  await visitor.page.locator('nav').getByRole('link', { name: 'Try the demo' }).click();
+  await visitor.page.locator('.stage').getByRole('link', { name: 'Try the demo' }).click();
   const nets = visitor.page.getByRole('switch'), nexts = visitor.page.locator('.next');
   await nets.nth(0).click(); await nets.nth(1).click();
   await nexts.nth(0).click(); await nexts.nth(1).click();
   await nets.nth(0).click(); await nets.nth(1).click();
   await eventually(() => visitor.page.locator('.numbers dd').first().innerText(), '13', 'demo moves by one');
   await visitor.page.locator('.demo-head a').click();
-  await visitor.page.getByRole('heading', { name: 'Wait at home.' }).waitFor();
+  await visitor.page.getByRole('heading', { name: 'Skip the waiting room.' }).waitFor();
   step('landing page, demo, and back');
 
-  for (const [name, { page }] of Object.entries({ a, b, patient, tv, visitor })) {
+  for (const [name, { page }] of Object.entries({ a, b, patient, relative, tv, visitor })) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} scrolls sideways`);
   }
   assert.deepEqual(problems, []);

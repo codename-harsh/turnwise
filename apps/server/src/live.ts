@@ -10,7 +10,8 @@ export interface LiveSession {
   id: string;
   day: string;
   clinicId: string;
-  clinic: { name: string; doctor: string };
+  queueId: string;
+  clinic: { name: string; code: string; doctor: string };
   averageMinutes: number;
   history: number[];
   events: Map<string, QueueEvent>;
@@ -22,7 +23,7 @@ export interface LiveSession {
   usedAt: number;
 }
 
-interface Head { doctor: string; average_minutes: number; clinic_id: string; name: string; last_seq: number | null; desk_seen_at: Date | string | null }
+interface Head { doctor: string; average_minutes: number; clinic_id: string; name: string; join_code: string; last_seq: number | null; desk_seen_at: Date | string | null }
 export interface Listener { sessions: string[]; render: () => string | null; send: (data: string) => void }
 
 const COALESCE_MS = 60;
@@ -50,19 +51,19 @@ export class Live {
   async get(id: string): Promise<LiveSession | null> {
     const [queue, day] = id.split(':') as [string, string];
     const [head] = await this.db.query<Head>(
-      `SELECT q.doctor, q.average_minutes, q.clinic_id, c.name, s.last_seq, s.desk_seen_at
+      `SELECT q.doctor, q.average_minutes, q.clinic_id, c.name, c.join_code, s.last_seq, s.desk_seen_at
        FROM queues q JOIN clinics c ON c.id = q.clinic_id LEFT JOIN sessions s ON s.id = $1 WHERE q.id = $2`, [id, queue]);
     if (!head) return null;
     let session = this.cache.get(id);
     if (!session) {
       const history = await this.log.history(queue, day);
       session = this.cache.get(id) ?? {
-        id, day, clinicId: head.clinic_id, clinic: { name: head.name, doctor: head.doctor }, averageMinutes: head.average_minutes,
+        id, day, queueId: queue, clinicId: head.clinic_id, clinic: { name: head.name, code: head.join_code, doctor: head.doctor }, averageMinutes: head.average_minutes,
         history, events: new Map(), seq: 0, state: buildQueue([]), predictions: new Map(), deskSeenAt: null, usedAt: 0,
       };
       this.cache.set(id, session);
     }
-    session.clinic = { name: head.name, doctor: head.doctor };
+    session.clinic = { name: head.name, code: head.join_code, doctor: head.doctor };
     session.averageMinutes = head.average_minutes;
     session.deskSeenAt = head.desk_seen_at === null ? null : new Date(head.desk_seen_at).getTime();
     session.usedAt = Date.now();
@@ -108,8 +109,10 @@ export class Live {
        ON CONFLICT DO NOTHING`, [session.id, Date.now(), JSON.stringify(rows)]);
   }
 
-  patient(session: LiveSession, token: string): PatientView | null {
-    return patientView(session.state, session.predictions, token, session.clinic, session.deskSeenAt, Date.now());
+  patient(session: LiveSession, token: string, own = true): PatientView | null {
+    const { name, doctor } = session.clinic;
+    const view = patientView(session.state, session.predictions, token, { name, doctor }, session.deskSeenAt, Date.now());
+    return view && { ...view, own };
   }
 
   async boardSessions(clinicId: string): Promise<string[] | null> {
@@ -122,7 +125,11 @@ export class Live {
 
   board(ids: string[]): BoardView {
     const sessions = ids.flatMap((id) => this.cache.get(id) ?? []);
-    return { clinic: sessions[0]?.clinic.name ?? '', queues: sessions.map((s) => queueBoard(s.state, s.clinic.doctor)), serverTime: Date.now() };
+    const now = Date.now();
+    return {
+      clinic: sessions[0]?.clinic.name ?? '', code: sessions[0]?.clinic.code ?? '', serverTime: now,
+      queues: sessions.map((s) => queueBoard(s.state, { id: s.queueId, doctor: s.clinic.doctor }, { now, history: s.history, averageMinutes: s.averageMinutes })),
+    };
   }
 
   peek = (id: string): LiveSession | undefined => this.cache.get(id);

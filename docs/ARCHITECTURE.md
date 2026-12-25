@@ -44,6 +44,15 @@ Several copies of the server can run at once. Each copy looks once in a while at
 
 Phones stop background pages, so the leave alert is a push message from the server. It is marked as sent after the push service accepts it. A crash in between repeats the alert instead of losing it, and the repeat has the same tag, so the phone shows one notification. A 30-second lease on the row keeps two servers from sending the same alert together.
 
+### The live notification
+
+`statusLine` in `packages/core/src/status.ts` turns a patient's view into one title and one line of text. The server sends it as a push message when that text differs from the text it sent last, which is stored in `alerts.shown`. Waits are rounded to five minutes, so a quiet queue causes no messages.
+
+- The row is changed first, with `shown IS DISTINCT FROM`, and whoever changed it sends. Two servers cannot send the same line twice.
+- All messages about one token carry the same tag, so there is never more than one notification. Lines are silent. Alerts ring.
+- Lines carry a `Topic`, so a phone that was off gets only the newest one, and a time, so a late old line cannot replace a newer one.
+- The page, the demo and the landing film use the same function, so what they show is what the phone gets.
+
 "Time to leave" can become true while nobody presses anything, so something must look at the clock. On Node that is a timer. On Supabase no server is always awake, so the database calls `/api/tick` once a minute, and only when somebody is waiting for an alert.
 
 ## The API stays next to its database
@@ -52,6 +61,7 @@ Edge functions normally start close to the visitor. For this API that is the wro
 
 ## Privacy and security
 
+- Someone who types a clinic code and a token number gets a new link that can only watch. Numbers are easy to guess, so a typed number must not be able to cancel a visit. The board already shows the same facts in the waiting room.
 - No names, phone numbers or illnesses are stored. A patient's link has about 81 random bits and is their only key. It is masked in logs and never sent as a referrer.
 - Desks sign in with a random secret in an HTTP-only cookie. The database has only its hash.
 - The server posts to push addresses that visitors supply, so only known push services are allowed.

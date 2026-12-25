@@ -1,4 +1,4 @@
-import { buildQueue, type QueueEvent } from '@turnwise/core';
+import { buildQueue, newId, type QueueEvent } from '@turnwise/core';
 import type { Db } from './db.ts';
 
 interface Row { id: string; device: string; hlc: string; at: number | string; body: QueueEvent['body']; seq: number }
@@ -45,8 +45,17 @@ export class EventLog {
     return { events: rows.map(toEvent), seq: rows.at(-1)?.seq ?? seq };
   }
 
-  async sessionOf(token: string): Promise<string | undefined> {
-    return (await this.db.query<{ session_id: string }>('SELECT session_id FROM tokens WHERE id = $1', [token]))[0]?.session_id;
+  /** A link is either the patient's own token, or a follower who may only watch it. */
+  async findLink(id: string): Promise<{ token: string; session: string; own: boolean } | undefined> {
+    return (await this.db.query<{ token: string; session: string; own: boolean }>(
+      `SELECT id AS token, session_id AS session, true AS own FROM tokens WHERE id = $1
+       UNION ALL SELECT t.id, t.session_id, false FROM followers f JOIN tokens t ON t.id = f.token_id WHERE f.id = $1`, [id]))[0];
+  }
+
+  async follow(token: string): Promise<string> {
+    const id = newId();
+    await this.db.query('INSERT INTO followers (id, token_id) VALUES ($1, $2)', [id, token]);
+    return id;
   }
 
   /** Consultation lengths from this doctor's last few days, oldest first. */

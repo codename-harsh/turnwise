@@ -12,17 +12,30 @@
 .big { font-stretch: 75%; font-weight: 800; font-size: clamp(5.6rem, 34vw, 9.4rem); line-height: .84; letter-spacing: -.035em; font-variant-numeric: tabular-nums; animation: swap .4s var(--press); }
 .big.long { font-size: clamp(3rem, 15vw, 4.4rem); line-height: .95; letter-spacing: -.02em; }
 .help { margin-top: 18px; font-size: 1.12rem; max-width: 32ch; }
-.line { display: flex; align-items: flex-end; gap: 4px; height: 30px; }
-.line i { flex: 1 1 0; max-width: 12px; height: 16px; background: var(--muted); border-radius: 2px; }
-.line .me { height: 30px; background: var(--ink); }
-.numbers { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 12px; }
+.track { padding: 16px 0 6px; }
+.numbers { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 12px; }
+.numbers > div:nth-child(2) { text-align: center; }
+.numbers .mine { text-align: right; }
 .numbers dt { color: var(--muted); font-size: .95rem; }
-.numbers dd { font-stretch: 75%; font-weight: 750; font-size: 2.7rem; line-height: 1; font-variant-numeric: tabular-nums; animation: swap .3s var(--press); }
+.numbers dd { font-stretch: 75%; font-weight: 750; font-size: 3.4rem; line-height: 1; font-variant-numeric: tabular-nums; animation: swap .3s var(--press); }
+.numbers .wait dd { font-size: 1.7rem; line-height: 1.35; animation: none; }
+/* The queue as a line of stops: the doctor on the left, you on the right. */
+.rail { position: relative; display: flex; align-items: center; justify-content: space-between; height: 26px; margin-top: 8px; }
+.rail::before { content: ''; position: absolute; inset: 11px 4px auto; height: 4px; background: var(--line); }
+.rail i { position: relative; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); }
+.rail i:first-child:not(.me) { width: 20px; height: 20px; background: var(--mint); }
+.rail .me:only-child { margin-left: auto; }
+.rail .me { width: 22px; height: 22px; background: var(--bg); border: 5px solid var(--ink); }
+.ahead { text-align: center; color: var(--muted); margin-top: 4px; }
+.pin { display: grid; gap: 12px; padding: 18px 0; border-block: 1px solid var(--line); }
+.pin h2 { font-size: 1.7rem; }
+.pin p { color: var(--muted); }
 .patient legend { font-weight: 600; margin-bottom: 8px; }
 .travel { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
 .travel button { flex-direction: column; gap: 0; padding: 6px 0; font-size: 1.1rem; }
 .travel small { font-size: .78rem; font-weight: 450; }
 .alert-state { font-size: 1rem; }
+.alert-state .plain { min-height: 44px; padding: 8px 10px; }
 .plain { background: none; border: 0; text-decoration: underline; text-underline-offset: 4px; font-weight: 500; color: var(--muted); }
 .ask { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ask p { grid-column: 1 / -1; font-weight: 600; }
@@ -33,3 +46,5 @@
 .patient.go .plain { border: 0; }
 .patient.go button[aria-pressed=true], .patient.go .primary { background: #04130c; color: var(--mint); }
 .patient.go .note { border-color: #04130c; color: #04130c; }
+.patient.go .rail i:first-child:not(.me) { background: #04130c; }
+.patient.go .rail .me { background: var(--mint); }

@@ -159,6 +159,41 @@ describe('patients', () => {
   });
 });
 
+describe('following a number', () => {
+  it('goes from the code on the poster to the live number, for watching only', async () => {
+    const { clinic, desk } = await createClinic(call);
+    const token = tokenOf(await desk.client.issue());
+    await desk.client.issue(); await desk.client.next(); await desk.client.issue(); await desk.client.sync();
+    expect(clinic.code).toMatch(/^[A-Z]{5}$/);
+    expect((await call(`/api/join/${clinic.code.toLowerCase()}`)).json()).toEqual({ id: clinic.id, name: clinic.name });
+    const [queue] = (await call(`/api/board/${clinic.id}`)).json().queues;
+    expect(queue).toMatchObject({ id: clinic.queues[0]!.id, waiting: 2 });
+    expect(queue.waitMs).toBeGreaterThan(5 * 60_000);
+
+    const follow = (number: string) => call({ method: 'POST', url: '/api/follow', payload: { queue: queue.id, number } });
+    const { link } = (await follow(' 2 ')).json();
+    const view = await call(`/api/t/${link}`);
+    expect(view.json()).toMatchObject({ label: '2', nowServing: '1', own: false });
+    expect(view.body).not.toContain(token); // the private links stay private
+    expect((await call({ method: 'POST', url: `/api/t/${link}/action`, payload: { action: 'leave' } })).statusCode).toBe(403);
+    expect((await follow('99')).statusCode).toBe(404);
+    expect((await follow('hello')).statusCode).toBe(404);
+    await desk.client.next(); await desk.client.sync();
+    expect((await follow('1')).statusCode).toBe(409);
+    desk.client.stop();
+  });
+
+  it('finds a number of a second desk however it is typed', async () => {
+    const { clinic, desk } = await createClinic(call);
+    const { code } = (await call({ method: 'POST', url: '/api/pair-codes', cookies: desk.cookies })).json();
+    const paired = await call({ method: 'POST', url: '/api/pair', payload: { code, deviceName: 'Two' } });
+    const second = remoteDesk(call, paired.json().device, paired.secret!, clinic.queues[0]!.id);
+    await second.client.issue(); await second.client.sync();
+    for (const number of ['B-1', 'b1', 'b 1']) expect((await call({ method: 'POST', url: '/api/follow', payload: { queue: clinic.queues[0]!.id, number } })).statusCode).toBe(200);
+    second.client.stop(); desk.client.stop();
+  });
+});
+
 describe('several doctors', () => {
   it('each has a separate line, and the board shows all of them', async () => {
     const { desk, clinic } = await createClinic(call);
@@ -212,6 +247,46 @@ describe('alerts', () => {
     desk.client.stop();
   });
 
+  it('keeps one quiet line current, and stops when asked', async () => {
+    const { desk } = await createClinic(call);
+    for (let i = 0; i < 6; i++) await desk.client.issue();
+    const token = tokenOf(await desk.client.issue());
+    await desk.client.next(); await desk.client.sync();
+    const messages = () => server.sent.filter((m) => m.url.endsWith(token));
+    await call({ method: 'POST', url: `/api/t/${token}/alerts`, payload: { subscription, travelMinutes: 0, lang: 'en', live: true } });
+    await until(() => messages().length === 1);
+    expect(messages()[0]).toMatchObject({ loud: false, number: '1', tag: token });
+    expect(messages()[0]!.title).toMatch(/Now 1 · You 7$/);
+    await server.app.tick(); await server.app.tick();
+    expect(messages()).toHaveLength(1); // nothing new, nothing sent
+    await desk.client.next(); await desk.client.sync();
+    await until(() => messages().length === 2);
+    expect(messages()[1]!.title).toMatch(/Now 2 · You 7$/);
+    await call({ method: 'POST', url: `/api/t/${token}/alerts/quiet` });
+    await desk.client.next(); await desk.client.sync();
+    await pause(100);
+    expect(messages()).toHaveLength(2);
+    await desk.client.act({ type: 'call', token }); await desk.client.sync();
+    await until(() => messages().length === 3); // the important one still comes, and it rings
+    expect(messages()[2]).toMatchObject({ title: 'It is your turn', loud: true, tag: token });
+    desk.client.stop();
+  });
+
+  it('two servers send a changed line once', async () => {
+    const { desk } = await createClinic(call);
+    for (let i = 0; i < 6; i++) await desk.client.issue();
+    const token = tokenOf(await desk.client.issue());
+    await desk.client.sync();
+    const second = await testApp(database.db);
+    server.phone.reachable = false;
+    await call({ method: 'POST', url: `/api/t/${token}/alerts`, payload: { subscription, travelMinutes: 0, lang: 'en', live: true } });
+    await pause(100);
+    server.phone.reachable = true;
+    await Promise.all([server.app.tick(), second.app.tick()]);
+    expect([...server.sent, ...second.sent].filter((m) => m.url.endsWith(token))).toHaveLength(1);
+    second.app.stop(); desk.client.stop();
+  });
+
   it('tries again after the push service fails', async () => {
     const { desk } = await createClinic(call);
     const token = tokenOf(await desk.client.issue());
@@ -250,7 +325,7 @@ describe('alerts', () => {
     globalThis.fetch = (async (url: string, init: { headers: Record<string, string>; body: Uint8Array }) => { request = { url, ...init }; return new Response(null, { status: 201 }); }) as never;
     try {
       const { send } = await webPushSender(database.db, 'https://example.com');
-      const message = { title: 'अब निकलिए', body: 'x', url: '/t/abc', tag: 't' };
+      const message = { title: 'अब निकलिए', body: 'x', url: '/t/abc', tag: 't', loud: true, at: 1, number: '7', quiet: '' };
       expect(await send({ endpoint: subscription.endpoint, keys: { p256dh: phone.getPublicKey('base64url'), auth: auth.toString('base64url') } }, message)).toBe(true);
       expect(Buffer.from(request!.body).toString()).not.toContain('/t/abc');
       expect(request!.headers.Authorization).toMatch(/^vapid t=/);

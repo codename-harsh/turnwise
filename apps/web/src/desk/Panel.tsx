@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { predict, type Desk, type Token } from '@turnwise/core';
+import { clock, predict, type Desk, type Token } from '@turnwise/core';
 import { useLang, type Translate } from '../lib/i18n.ts';
-import { clock, Qr, Sheet, useNow } from '../lib/ui.tsx';
+import { Qr, Sheet, useNow } from '../lib/ui.tsx';
 
 interface Props {
   desk: Desk;

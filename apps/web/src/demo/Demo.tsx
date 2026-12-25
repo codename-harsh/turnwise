@@ -1,12 +1,13 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Link } from 'wouter';
 import {
-  buildQueue, clinicDay, Desk, HybridClock, MemoryStorage, patientView, predict, sessionId,
+  buildQueue, clinicDay, Desk, HybridClock, MemoryStorage, patientView, predict, sessionId, statusLine,
   type EventBody, type QueueEvent, type Transport,
 } from '@turnwise/core';
 import { Panel } from '../desk/Panel.tsx';
 import { useLang } from '../lib/i18n.ts';
 import { Logo, useNow } from '../lib/ui.tsx';
+import { Notice } from '../patient/Notice.tsx';
 import { PatientScreen } from '../patient/PatientScreen.tsx';
 import '../desk/desk.css';
 import './demo.css';
@@ -81,6 +82,7 @@ export default function Demo() {
 
   const state = buildQueue(demo.log);
   const view = patientView(state, predict(state, { now, averageMinutes: CLINIC.averageMinutes }), YOU, { name: CLINIC.name, doctor: CLINIC.doctor }, now, now)!;
+  const line = statusLine(view, travel, lang, now);
   const flip = (key: 'a' | 'b') => { const value = !online[key]; setOnline({ ...online, [key]: value }); demo[key].setOnline(value); };
   const reset = () => { setOnline({ a: true, b: true }); setDemo(createDemo()); };
 
@@ -88,10 +90,12 @@ export default function Demo() {
     <main className="demo">
       <header className="demo-head">
         <Link href="/"><Logo /></Link>
-        <h1>Run the clinic yourself</h1>
-        <p>Two reception phones and one patient, on the real queue engine. Turn the internet off on both desks, press Next on each, then turn it back on. The queue moves by one patient, not two.</p>
+        <h1>Press Next. Watch the patient’s phone.</h1>
+        <p>Then try to break it: turn the internet off on both desks, press Next on each, and turn it back on. The queue moves by one patient, not two.</p>
         <div className="demo-tools"><button onClick={reset}>Start over</button><button onClick={toggle} lang={lang === 'en' ? 'hi' : 'en'}>{lang === 'en' ? 'हिन्दी' : 'English'}</button></div>
       </header>
+      {/* On a small screen the patient is far below the desks, so the notification stays in sight. */}
+      {line && <div className="pinned-top" aria-hidden="true"><Notice line={line} /></div>}
       <div className="demo-stage">
         {(['a', 'b'] as const).map((key) => (
           <article key={key} className="device">
@@ -103,6 +107,7 @@ export default function Demo() {
         ))}
         <article className="device phone">
           <h2>Patient 18, at home</h2>
+          {line && <div className="pinned"><Notice line={line} /><p>Stays at the top of the phone, also with this page closed</p></div>}
           <PatientScreen {...{ view, now, lang, t, travel }} connected alerts="off" onTravel={setTravel} onAction={(type) => demo.act({ type, token: YOU })} />
         </article>
       </div>

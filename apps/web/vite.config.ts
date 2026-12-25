@@ -7,11 +7,12 @@ function serviceWorker(): Plugin {
   return {
     name: 'turnwise-service-worker',
     apply: 'build',
-    generateBundle(_options, bundle) {
+    // Last, because Vite first removes chunks that held only CSS. One missing file would stop the whole install.
+    generateBundle: { order: 'post', handler(_options, bundle) {
       const files = Object.keys(bundle).filter((f) => /\.(js|css|woff2)$/.test(f) && !/landing|scene|demo|three|latin-ext/i.test(f)).map((f) => `/${f}`);
       const source = readFileSync(new URL('./src/sw.js', import.meta.url), 'utf8');
       this.emitFile({ type: 'asset', fileName: 'sw.js', source: source.replace('self.__FILES__', JSON.stringify(files)) });
-    },
+    } },
   };
 }
 
