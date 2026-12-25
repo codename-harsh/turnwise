@@ -35,6 +35,7 @@ function animate(ms: number, frame: (t: number) => void): Promise<void> {
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 const pause = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms); });
 
+/** One cover at a time. Whoever presses a link during the opening gets the page at once. */
 let busy = false;
 
 /** Lights spread from the pressed button, the page changes behind them, and they go out again. */
@@ -68,6 +69,7 @@ export async function openSite(last: number, ready: Promise<unknown>): Promise<v
   opened = true;
   const cover = createCover();
   if (!cover) return;
+  busy = true;
   const events = ['pointerdown', 'keydown', 'wheel', 'touchmove'] as const;
   let skip = false, isReady = false;
   const stop = () => { skip = true; };
@@ -92,5 +94,6 @@ export async function openSite(last: number, ready: Promise<unknown>): Promise<v
     events.forEach((e) => removeEventListener(e, stop));
     cover.led.dispose();
     cover.canvas.remove();
+    busy = false;
   }
 }

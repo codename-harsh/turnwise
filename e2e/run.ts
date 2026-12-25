@@ -22,6 +22,8 @@ async function phone(name: string, options = {}): Promise<{ context: BrowserCont
   return { context, page };
 }
 const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }); };
+/** The page is there and no lights are in front of it. */
+const uncovered = (page: Page) => page.waitForFunction(() => document.querySelector('main') !== null && document.querySelector('.cover') === null);
 const step = (name: string) => console.log(`ok  ${name}`);
 const number = (page: Page) => page.locator('.now-number').innerText();
 const queue = async (page: Page) => (await page.locator('.queue').first().locator('.row b').allInnerTexts()).join(' ');
@@ -94,10 +96,15 @@ try {
   const joinCode = await a.page.locator('.join-code').innerText();
   await a.page.getByRole('button', { name: 'Desk', exact: true }).click();
   await relative.page.goto(url);
-  await relative.page.locator('.cover').waitFor({ state: 'detached' }); // the opening ends by itself
+  await relative.page.getByRole('link', { name: 'Connect to my clinic' }).first().click(); // impatient: during the opening
+  await relative.page.getByLabel('Clinic code').waitFor();
+  await uncovered(relative.page);
+  await relative.page.goto(url);
+  await uncovered(relative.page); // the opening also ends by itself
   await relative.page.getByRole('link', { name: 'Connect to my clinic' }).first().click();
   await relative.page.getByLabel('Clinic code').fill(joinCode.toLowerCase());
-  await relative.page.locator('.cover').waitFor({ state: 'detached' });
+  await relative.page.getByLabel('Clinic code').waitFor();
+  await uncovered(relative.page);
   await shot(relative.page, 'connect-code');
   await press(relative.page, 'Connect');
   await eventually(() => relative.page.locator('.lines b').innerText(), '2', 'the clinic page shows the number');
