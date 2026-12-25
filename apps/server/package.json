@@ -1,0 +1,21 @@
+{
+  "name": "@turnwise/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false src/main.ts",
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/rate-limit": "^11.3.1",
+    "@fastify/static": "^11.0.0",
+    "@turnwise/core": "^0.1.0",
+    "fastify": "^5.12.10",
+    "pg": "^8.23.1",
+    "tsx": "^4.23.16",
+    "web-push": "^4.0.0"
+  }
+}

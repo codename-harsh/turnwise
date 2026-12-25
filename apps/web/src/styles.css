@@ -1,0 +1,48 @@
+:root {
+  color-scheme: dark;
+  --bg: #0a0c0b; --raised: #151917; --line: #2b322f; --muted: #98a19d; --ink: #ecebe5; --mint: #38f2a5; --warm: #ffcf9a;
+  --press: cubic-bezier(.2, .8, .2, 1);
+  /* Phones and computers sold in India already have a good Devanagari font, so Hindi costs no download. */
+  font-family: 'Anek Latin Variable', 'Noto Sans Devanagari', 'Nirmala UI', 'Kohinoor Devanagari', system-ui, sans-serif;
+  font-size: 17px; line-height: 1.5; background: var(--bg); color: var(--ink);
+  -webkit-text-size-adjust: 100%;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; min-height: 100dvh; background: var(--bg); overflow-x: clip; }
+h1, h2, p, dl, dd, ol, ul, fieldset { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
+fieldset { border: 0; min-width: 0; }
+h1, h2 { font-stretch: 75%; font-weight: 750; line-height: 1; letter-spacing: -.01em; text-wrap: balance; }
+[lang=hi] h1, [lang=hi] h2, [lang=hi] .big { line-height: 1.25; letter-spacing: 0; }
+button, .button {
+  font: inherit; font-weight: 600; line-height: 1.2; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: 6px;
+  min-height: 48px; padding: 12px 18px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; cursor: pointer;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: transform .16s var(--press), background-color .16s, border-color .16s;
+}
+button:active, .button:active { transform: translateY(2px) scale(.985); }
+@media (hover: hover) { button:hover:not(:disabled), .button:hover { border-color: var(--muted); } }
+button:disabled { opacity: .38; cursor: default; }
+button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.primary { background: var(--mint); border-color: var(--mint); color: #04130c; }
+.wide { width: 100%; }
+.lang { font-family: 'Noto Sans Devanagari', 'Nirmala UI', system-ui, sans-serif; }
+:focus-visible { outline: 3px solid var(--mint); outline-offset: 3px; }
+.go :focus-visible { outline-color: #04130c; }
+input {
+  font: inherit; width: 100%; min-height: 52px; padding: 10px 14px; margin-top: 6px; color: var(--ink); background: var(--raised);
+  border: 1px solid var(--line); border-radius: 6px;
+}
+label { display: block; font-weight: 600; }
+.logo { font-stretch: 75%; font-weight: 800; font-size: 1.5rem; line-height: 1; letter-spacing: -.01em; color: var(--ink); }
+.muted { color: var(--muted); }
+.error, .note { padding: 12px 14px; border: 1px solid var(--warm); border-radius: 6px; color: var(--warm); }
+.qr { display: block; width: min(100%, 260px); margin: 0 auto; border-radius: 6px; }
+.lost { min-height: 100dvh; display: grid; place-content: center; gap: 20px; text-align: center; }
+.sheet { width: min(100%, 440px); max-width: 100%; margin: auto auto 0; padding: 0; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: 14px 14px 0 0; }
+.sheet::backdrop { background: rgb(0 0 0 / .72); }
+.sheet[open] { animation: rise .26s var(--press); }
+@media (min-width: 600px) { .sheet { margin: auto; border-radius: 14px; } }
+.sheet-body { padding: 24px 20px calc(20px + env(safe-area-inset-bottom)); display: grid; gap: 16px; }
+@keyframes rise { from { transform: translateY(40px); opacity: 0; } }
+@keyframes swap { from { transform: translateY(.18em); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion=full]) *, :root:not([data-motion=full]) *::before { animation: none !important; transition: none !important; } }

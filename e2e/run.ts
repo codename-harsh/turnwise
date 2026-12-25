@@ -1,0 +1,171 @@
+/**
+ * Drives the built app in a real browser against a real server: two desks, a patient and the
+ * TV screen, with the internet cut for real. Run with `npm run e2e` after `npm run build`.
+ */
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { chromium, type BrowserContext, type Page } from 'playwright-core';
+import { createApp } from '../apps/server/src/app.ts';
+import { openDb } from '../apps/server/src/db.ts';
+
+const shots = process.env.SHOTS;
+if (shots) mkdirSync(shots, { recursive: true });
+const db = await openDb(undefined, 'memory://');
+const app = await createApp({ db, webRoot: fileURLToPath(new URL('../apps/web/dist', import.meta.url)), tickMs: 1_000, strictLimit: 1_000 });
+const url = await app.listen({ port: 0, host: '127.0.0.1' });
+const browser = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }), args: ['--no-sandbox'] });
+const problems: string[] = [];
+
+async function phone(name: string, options = {}): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'en-IN', ...options });
+  const page = await context.newPage();
+  page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));
+  return { context, page };
+}
+const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }); };
+const step = (name: string) => console.log(`ok  ${name}`);
+const number = (page: Page) => page.locator('.now-number').innerText();
+const queue = async (page: Page) => (await page.locator('.queue').first().locator('.row b').allInnerTexts()).join(' ');
+const press = async (page: Page, name: string | RegExp) => page.getByRole('button', { name }).first().click();
+const eventually = async (check: () => Promise<unknown>, expected: unknown, what: string) => {
+  let last: unknown;
+  for (let i = 0; i < 80; i++) { last = await check(); if (last === expected) return; await new Promise((r) => setTimeout(r, 100)); }
+  assert.equal(last, expected, what);
+};
+
+try {
+  // A clinic is set up on the first phone.
+  const a = await phone('desk A');
+  await a.page.goto(`${url}/desk`);
+  await shot(a.page, 'welcome');
+  await a.page.getByLabel('Clinic name').fill('Sample Clinic');
+  await a.page.getByLabel('Doctor').fill('Dr Sample');
+  await press(a.page, 'Open the desk');
+  await a.page.locator('.key').waitFor();
+  await press(a.page, 'I have written it down');
+  let link = '';
+  for (let n = 1; n <= 8; n++) {
+    await press(a.page, 'New token');
+    if (n === 1) await shot(a.page, 'share');
+    if (n === 7) link = (await a.page.locator('.qr').getAttribute('aria-label'))!;
+    await press(a.page, 'Done');
+  }
+  await press(a.page, /^Next/);
+  await eventually(() => number(a.page), '1', 'first patient is called');
+  assert.match(link, /\/t\/[\w]{14}$/);
+  step('clinic set up, 8 tokens given, first patient called');
+
+  // The second phone joins with a code.
+  await press(a.page, 'Setup');
+  await press(a.page, 'Add another desk');
+  const code = await a.page.locator('.code').innerText();
+  const tvPath = await a.page.getByRole('link', { name: 'Open the screen' }).getAttribute('href');
+  const b = await phone('desk B');
+  await b.page.goto(`${url}/desk`);
+  await press(b.page, 'I have a code');
+  await b.page.getByLabel('Code or recovery key').fill(code);
+  await b.page.getByLabel('Name for this desk').fill('Doctor');
+  await press(b.page, /^Join/);
+  await eventually(() => number(b.page), '1', 'second desk sees the queue');
+  await a.page.getByRole('button', { name: 'Desk', exact: true }).click();
+  step('second desk joined with a code');
+
+  // The patient and the TV follow live.
+  const patient = await phone('patient');
+  await patient.page.goto(link);
+  await patient.page.locator('.numbers').waitFor();
+  await shot(patient.page, 'patient-calm');
+  const tv = await phone('tv', { viewport: { width: 1280, height: 720 } });
+  await tv.page.goto(url + tvPath);
+  await eventually(() => tv.page.locator('.board-number').innerText(), '1', 'TV shows the number');
+  await new Promise((r) => setTimeout(r, 1_300));
+  await press(a.page, /^Next/);
+  await eventually(() => patient.page.locator('.numbers dd').first().innerText(), '2', 'patient sees the new number');
+  await eventually(() => tv.page.locator('.board-number').innerText(), '2', 'TV sees the new number');
+  await shot(tv.page, 'tv');
+  step('patient page and TV update live');
+
+  // Offline: both desks press Next, desk A even reloads the page.
+  await a.page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  await a.context.setOffline(true);
+  await b.context.setOffline(true);
+  await new Promise((r) => setTimeout(r, 1_300));
+  await press(a.page, /^Next/);
+  await press(b.page, /^Next/);
+  await press(a.page, 'New token'); await press(a.page, 'Done');
+  await press(b.page, 'New token'); await press(b.page, 'Done');
+  await eventually(() => number(a.page), '3', 'desk A works offline');
+  await eventually(() => number(b.page), '3', 'desk B works offline');
+  await a.page.getByText('No internet').waitFor();
+  await a.page.reload();
+  await eventually(() => number(a.page), '3', 'desk A opens again without internet and still has the queue');
+  await shot(a.page, 'desk-offline');
+  step('both desks work offline, and survive a reload');
+
+  await a.context.setOffline(false);
+  await b.context.setOffline(false);
+  await eventually(() => queue(a.page), '4 5 6 7 8 9 B-1', 'desk A after merge');
+  await eventually(() => queue(b.page), '4 5 6 7 8 9 B-1', 'desk B after merge');
+  assert.equal(await number(a.page), '3');
+  assert.equal(await number(b.page), '3');
+  step('after reconnecting the queue moved by one, not two');
+
+  // Undo, no-show, urgent, doctor away.
+  await press(a.page, /^Undo/);
+  await press(a.page, 'Urgent'); await press(a.page, 'Done');
+  await eventually(async () => (await queue(b.page)).split(' ')[0], '10', 'urgent token goes first');
+  await press(a.page, 'Did not come');
+  await eventually(() => a.page.locator('.now-number').innerText(), '–', 'no-show empties the room');
+  await press(a.page, 'Bring back');
+  await eventually(async () => (await queue(a.page)).split(' ').slice(0, 3).join(' '), '10 4 3', 'a no-show returns after two others');
+  await press(a.page, 'Doctor away'); await press(a.page, /^30/);
+  await patient.page.getByText('Doctor expected at').waitFor();
+  await shot(a.page, 'desk');
+  await press(a.page, 'Doctor is back');
+  step('undo, urgent, no-show, bring back and doctor away');
+
+  // The patient acts.
+  await patient.page.getByRole('button', { name: /^60/ }).click();
+  await patient.page.getByText('Leave now').waitFor();
+  await shot(patient.page, 'patient-go');
+  await patient.page.getByRole('button', { name: 'हिन्दी' }).click();
+  await patient.page.getByText('अभी निकलिए').waitFor();
+  await shot(patient.page, 'patient-hindi');
+  await patient.page.getByRole('button', { name: 'English' }).click();
+  await press(patient.page, 'I have reached');
+  await a.page.locator('.here').waitFor();
+  step('patient: distance, Hindi, and "I have reached" shows at the desk');
+
+  await a.page.getByRole('button', { name: /^7/ }).click();
+  await press(a.page, 'Call now');
+  await patient.page.getByText('Your turn', { exact: true }).waitFor();
+  await shot(patient.page, 'patient-turn');
+  await press(a.page, 'Setup');
+  await a.page.getByText('Patients seen').waitFor();
+  await shot(a.page, 'setup');
+  step('patient is called, and the desk shows measured numbers');
+
+  // Landing page to demo and back, by clicking.
+  const visitor = await phone('visitor', { reducedMotion: 'reduce' });
+  await visitor.page.goto(url);
+  await visitor.page.locator('nav').getByRole('link', { name: 'Try the demo' }).click();
+  const nets = visitor.page.getByRole('switch'), nexts = visitor.page.locator('.next');
+  await nets.nth(0).click(); await nets.nth(1).click();
+  await nexts.nth(0).click(); await nexts.nth(1).click();
+  await nets.nth(0).click(); await nets.nth(1).click();
+  await eventually(() => visitor.page.locator('.numbers dd').first().innerText(), '13', 'demo moves by one');
+  await visitor.page.locator('.demo-head a').click();
+  await visitor.page.getByRole('heading', { name: 'Wait at home.' }).waitFor();
+  step('landing page, demo, and back');
+
+  for (const [name, { page }] of Object.entries({ a, b, patient, tv, visitor })) {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} scrolls sideways`);
+  }
+  assert.deepEqual(problems, []);
+  step('no page errors, nothing scrolls sideways');
+} finally {
+  await browser.close();
+  await app.close();
+  await db.close();
+}

@@ -1,0 +1,20 @@
+.board { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; padding: 3vmin 4vmin; gap: 2vmin; }
+.board header { display: flex; justify-content: space-between; font-size: clamp(1.1rem, 3.2vmin, 2.4rem); font-weight: 650; }
+.board header span { display: block; font-weight: 450; color: var(--muted); }
+.board section { align-self: center; }
+.board-label { color: var(--muted); font-size: clamp(1rem, 3vmin, 2.2rem); }
+.board-number { font-stretch: 75%; font-weight: 800; font-size: min(62vmin, 42vw); line-height: .8; letter-spacing: -.04em; color: var(--mint); font-variant-numeric: tabular-nums; margin-top: 3vmin; animation: swap .5s var(--press); }
+.board footer { display: flex; flex-wrap: wrap; gap: 2vmin 8vmin; }
+.board-next { display: flex; flex-wrap: wrap; gap: 0 5vmin; font-stretch: 75%; font-size: clamp(2.4rem, 11vmin, 8rem); line-height: 1.05; font-variant-numeric: tabular-nums; }
+.board-next b { font-weight: 750; }
+.board-next.missed { color: var(--warm); font-size: clamp(1.8rem, 7vmin, 5rem); }
+.voice { position: fixed; right: 4vmin; bottom: 3vmin; }
+.board-off { position: fixed; left: 4vmin; bottom: 1vmin; color: var(--warm); }
+@media (min-aspect-ratio: 5/4) {
+  .board { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto; column-gap: 6vmin; }
+  .board header { grid-column: 1 / -1; }
+  .board-number { font-size: min(82vmin, 44vw); }
+  .board footer { flex-direction: column; justify-content: center; min-width: 26vw; padding-left: 5vmin; border-left: 2px solid var(--line); }
+  .board-next { flex-direction: column; font-size: 11.5vmin; line-height: .98; }
+  .board-next.missed { flex-direction: row; font-size: 6vmin; }
+}

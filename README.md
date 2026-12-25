@@ -1,0 +1,59 @@
+# Turnwise
+
+**Know when to leave. Skip the wait.**
+
+Turnwise is a live queue for small clinics. The reception desk presses one button, *Next*. Each patient has a private link that says when to leave home, based on how long this doctor really takes and how far away the patient is.
+
+No app to install, no patient names, and the desk keeps working when the internet does not.
+
+## Run it
+
+You need Node.js 22.12 or newer. Nothing else.
+
+```sh
+npm install
+npm run dev
+```
+
+| Page | Address |
+| --- | --- |
+| Landing page | http://localhost:5173 |
+| Interactive demo | http://localhost:5173/demo |
+| Reception desk | http://localhost:5173/desk |
+
+Without `DATABASE_URL` the data goes into `./data`. The production build with a real PostgreSQL is `docker compose up --build`, then http://localhost:3000.
+
+## What it does
+
+- **Desk:** Next, new token, urgent token, did not come, bring back, undo, doctor away. Hindi and English. QR code and WhatsApp link for each token.
+- **Patient:** when to leave, a range for the turn, people ahead, "I have reached", cancel, and an alert that arrives with the page closed.
+- **Waiting room screen:** the current number, spoken in Hindi and English.
+- **Several desks:** a second phone joins with a six-digit code. Both can work offline and still end up with the same queue.
+- **Accuracy report:** every prediction is stored and compared with what happened.
+
+## How it works
+
+The queue is an append-only list of events such as "call token 13". The same TypeScript module builds the queue from that list on every phone and on the server, so they cannot disagree about the rules. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+```
+packages/core   queue rules, event ordering, prediction, offline desk. No dependencies.
+apps/server     Fastify, PostgreSQL, live updates, push alerts
+apps/web        React: desk, patient page, TV screen, demo, 3D landing page
+e2e             one browser test through the whole product, with the internet cut
+```
+
+## Checks
+
+```sh
+npm test                           # rules, sync, API (add TEST_DATABASE=postgres for a real PostgreSQL)
+npm run build && npm run e2e       # needs Google Chrome
+npm run backtest                   # prediction against a plain average, on invented days
+npm run loadtest -- 3000           # open phones on one clinic
+```
+
+## Limits today
+
+- One server process. Live updates go through its memory.
+- One doctor per clinic.
+- Predictions have only been tested on invented data. Real accuracy will come from the first clinic.
+- On iPhone, alerts work only after the page is added to the Home Screen.

@@ -1,0 +1,60 @@
+.desk { width: min(100%, 480px); margin: 0 auto; padding: 14px 16px 48px; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.bar nav { display: flex; gap: 6px; }
+.bar button { min-height: 44px; padding: 8px 12px; font-size: .94rem; }
+.clinic-name { margin: 12px 0 4px; color: var(--muted); overflow-wrap: anywhere; }
+.sync { display: flex; align-items: center; gap: 8px; font-size: .92rem; color: var(--muted); }
+.sync i { width: 9px; height: 9px; border-radius: 50%; background: var(--ink); flex: none; }
+.sync.off { color: var(--warm); }
+.sync.off i { background: var(--warm); }
+.now { padding: 14px 0 10px; }
+.now-label, .now-timer { color: var(--muted); }
+.now-number { font-stretch: 75%; font-weight: 800; font-size: clamp(6.5rem, 38vw, 10.5rem); line-height: .82; letter-spacing: -.03em; font-variant-numeric: tabular-nums; margin: 10px 0 12px; animation: swap .28s var(--press); }
+.now-number.empty { color: var(--line); }
+.next { width: 100%; min-height: 124px; padding: 18px 20px; justify-content: space-between; background: var(--mint); border-color: var(--mint); color: #04130c; border-radius: 10px; }
+.next b { font-stretch: 75%; font-weight: 800; font-size: 3.4rem; line-height: 1; }
+.next span { font-weight: 650; font-size: 1.15rem; text-align: right; }
+.next:disabled { background: var(--raised); border-color: var(--line); color: var(--muted); opacity: 1; }
+.tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.tools button { padding: 10px 6px; font-size: .96rem; }
+.tools .on { border-color: var(--warm); color: var(--warm); }
+.issue { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 8px; margin-top: 8px; }
+.issue button { min-height: 64px; background: var(--ink); border-color: var(--ink); color: var(--bg); font-size: 1.1rem; }
+.issue .urgent { background: transparent; color: var(--ink); border-color: var(--ink); }
+.list-title { display: flex; justify-content: space-between; font-size: 1.5rem; margin: 28px 0 8px; }
+.list-title span { color: var(--muted); }
+.queue li { border-top: 1px solid var(--line); }
+.row { width: 100%; min-height: 56px; display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 8px 2px; background: none; border: 0; border-radius: 0; text-align: left; }
+.row b { font-stretch: 75%; font-weight: 750; font-size: 1.7rem; min-width: 2.2ch; font-variant-numeric: tabular-nums; }
+.row em { font-style: normal; font-size: .85rem; padding: 2px 8px; border: 1px solid var(--warm); color: var(--warm); border-radius: 4px; }
+.row em.here { border-color: var(--ink); color: var(--ink); }
+.row time, .row > button { margin-left: auto; }
+.row time { color: var(--muted); font-weight: 500; }
+.row-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; padding-bottom: 12px; }
+.row-actions button { padding: 8px 4px; font-size: .92rem; }
+.choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.share-number { font-stretch: 75%; font-weight: 800; font-size: 5rem; line-height: .85; text-align: center; }
+.sheet-actions { display: grid; gap: 8px; }
+.settings section { padding: 26px 0; border-bottom: 1px solid var(--line); display: grid; gap: 12px; justify-items: start; }
+.settings h2, .welcome h1 { font-size: 1.9rem; }
+.settings p { color: var(--muted); }
+.settings p b, .code { color: var(--ink); }
+.code { font-size: 1.5rem; font-weight: 700; letter-spacing: .12em; }
+.settings form, .settings dl, .devices { width: 100%; display: grid; gap: 14px; }
+.settings dl { gap: 0; }
+.settings dl div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.settings dt { color: var(--muted); }
+.settings dd { font-weight: 650; white-space: nowrap; }
+.devices li { display: flex; align-items: center; gap: 10px; }
+.devices button { margin-left: auto; min-height: 44px; }
+.welcome { display: grid; gap: 18px; align-content: start; padding-top: 24px; }
+.welcome h1 { font-size: 3rem; margin-top: 18px; }
+.welcome form { display: grid; gap: 16px; }
+.switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.key { font-size: 1.35rem; font-weight: 650; padding: 18px; border: 1px dashed var(--muted); border-radius: 6px; overflow-wrap: anywhere; text-align: center; }
+.compact .now { padding: 8px 0 4px; }
+.compact .now-number { font-size: 6rem; }
+.compact .next { min-height: 92px; }
+.compact .next b { font-size: 2.6rem; }
+.compact .list-title { margin-top: 18px; }
+@media (min-width: 900px) and (min-height: 700px) { .desk:has(.panel) { width: min(100%, 540px); } }

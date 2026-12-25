@@ -1,0 +1,17 @@
+.demo { max-width: 1240px; margin: 0 auto; padding: 20px 20px 48px; }
+.demo-head { display: grid; gap: 14px; padding-bottom: 28px; justify-items: start; }
+.demo-head a { text-decoration: none; }
+.demo-head h1 { font-size: clamp(2.8rem, 7vw, 5rem); margin-top: 22px; }
+.demo-head p { max-width: 62ch; color: var(--muted); }
+.demo-tools { display: flex; gap: 8px; }
+.demo-stage { display: grid; gap: 20px; }
+@media (min-width: 980px) { .demo-stage { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; } }
+.device { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.device > h2 { display: flex; align-items: center; justify-content: space-between; min-height: 60px; font-size: 1.4rem; padding: 6px 8px 6px 18px; border-bottom: 1px solid var(--line); }
+.device .panel { padding: 14px 18px 20px; }
+.device [role=switch] { min-height: 44px; font-size: .92rem; font-stretch: 100%; }
+.device [role=switch][aria-checked=false] { border-color: var(--warm); color: var(--warm); }
+.phone .big { font-size: clamp(5.4rem, 10vw, 7.6rem); }
+.phone .big.long { font-size: clamp(2.8rem, 6vw, 4rem); }
+.phone .answer { padding-top: 14px; }
+.demo-note { margin-top: 24px; color: var(--muted); font-size: .95rem; }

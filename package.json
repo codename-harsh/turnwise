@@ -1,0 +1,37 @@
+{
+  "name": "turnwise",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c green,cyan \"npm run dev -w @turnwise/server\" \"npm run dev -w @turnwise/web\"",
+    "build": "npm run build -w @turnwise/web",
+    "start": "npm run start -w @turnwise/server",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "backtest": "tsx packages/core/scripts/backtest.ts",
+    "loadtest": "tsx apps/server/scripts/loadtest.ts",
+    "e2e": "tsx e2e/run.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
+    "@types/web-push": "^3.6.4",
+    "@vitejs/plugin-react": "^6.4.0",
+    "concurrently": "^10.1.0",
+    "embedded-postgres": "^19.0.0-beta.20",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,35 @@
+.patient-page { min-height: 100dvh; display: grid; grid-template: minmax(100dvh, auto) / minmax(0, 1fr); }
+.patient-page > * { grid-area: 1 / 1; }
+.patient-page > .lang { z-index: 1; justify-self: end; align-self: start; margin: 12px; min-height: 44px; padding: 8px 12px; background: transparent; border-color: currentColor; color: var(--ink); }
+.patient-page:has(.go) > .lang { color: #04130c; }
+.patient-page > .note { z-index: 1; align-self: end; margin: 16px; background: var(--raised); }
+.patient { width: 100%; padding: 22px 20px 36px; display: flex; flex-direction: column; gap: 14px; background: var(--bg); transition: background-color .5s; }
+.patient-page .patient > * { width: min(100%, 440px); margin-inline: auto; }
+.where { font-weight: 650; padding-right: 90px; }
+.where span { display: block; font-weight: 450; color: var(--muted); }
+.answer { padding: 26px 0 10px; }
+.lead { font-size: 1.5rem; font-weight: 550; }
+.big { font-stretch: 75%; font-weight: 800; font-size: clamp(5.6rem, 34vw, 9.4rem); line-height: .84; letter-spacing: -.035em; font-variant-numeric: tabular-nums; animation: swap .4s var(--press); }
+.big.long { font-size: clamp(3rem, 15vw, 4.4rem); line-height: .95; letter-spacing: -.02em; }
+.help { margin-top: 18px; font-size: 1.12rem; max-width: 32ch; }
+.line { display: flex; align-items: flex-end; gap: 4px; height: 30px; }
+.line i { flex: 1 1 0; max-width: 12px; height: 16px; background: var(--muted); border-radius: 2px; }
+.line .me { height: 30px; background: var(--ink); }
+.numbers { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 12px; }
+.numbers dt { color: var(--muted); font-size: .95rem; }
+.numbers dd { font-stretch: 75%; font-weight: 750; font-size: 2.7rem; line-height: 1; font-variant-numeric: tabular-nums; animation: swap .3s var(--press); }
+.patient legend { font-weight: 600; margin-bottom: 8px; }
+.travel { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.travel button { flex-direction: column; gap: 0; padding: 6px 0; font-size: 1.1rem; }
+.travel small { font-size: .78rem; font-weight: 450; }
+.alert-state { font-size: 1rem; }
+.plain { background: none; border: 0; text-decoration: underline; text-underline-offset: 4px; font-weight: 500; color: var(--muted); }
+.ask { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ask p { grid-column: 1 / -1; font-weight: 600; }
+.worse { margin-top: 6px; padding-top: 16px; border-top: 1px solid var(--line); font-size: .98rem; color: var(--muted); }
+/* The whole screen changes, so it can be understood from across the room and without reading. */
+.patient.go { background: var(--mint); color: #04130c; --muted: #0b4a31; --line: #0b7a4e; --ink: #04130c; }
+.patient.go button { background: transparent; border-color: #04130c; color: #04130c; }
+.patient.go .plain { border: 0; }
+.patient.go button[aria-pressed=true], .patient.go .primary { background: #04130c; color: var(--mint); }
+.patient.go .note { border-color: #04130c; color: #04130c; }

@@ -1,0 +1,165 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Link } from 'wouter';
+import { Logo } from '../lib/ui.tsx';
+import { numberAt } from './number.ts';
+import type { Scene } from './scene.ts';
+import './landing.css';
+
+/** [appears, fully there, starts to go, gone] in scroll progress. */
+const STAGES = [
+  { span: [-1, -1, 0.05, 0.09], still: 0 },
+  { span: [0.13, 0.17, 0.26, 0.31], still: 0.22 },
+  { span: [0.42, 0.47, 0.55, 0.59], still: 0.52 },
+  { span: [0.7, 0.75, 0.82, 0.86], still: 0.78 },
+  { span: [0.92, 0.97, 2, 2], still: 1 },
+] as const;
+
+export default function Landing() {
+  const root = useRef<HTMLElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const counter = useRef<HTMLElement>(null);
+  const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  // A layout effect stops the drawing loop in the same moment React removes the page.
+  useLayoutEffect(() => {
+    const page = root.current!, surface = canvas.current!, number = counter.current!;
+    const stages = [...page.querySelectorAll<HTMLElement>('.stage')];
+    const film = page.querySelector<HTMLElement>('.film')!;
+    const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
+    let scene: Scene | undefined, frame = 0, progress = -1, closed = false, dirty = true;
+    document.documentElement.dataset.motion = motion ? 'full' : 'calm';
+
+    const target = () => Math.min(1, Math.max(0, scrollY / Math.max(1, film.offsetHeight - innerHeight)));
+    /** Calm mode shows five still pictures instead of a flight. */
+    const nearestStill = (p: number) => (STAGES.findLast((s) => p >= s.span[0]) ?? STAGES[0]).still;
+
+    const paint = (p: number) => {
+      stages.forEach((el, i) => {
+        const [a, b, c, d] = STAGES[i]!.span;
+        const shown = Math.min(1, Math.max(0, Math.min((p - a) / (b - a || 1), (d - p) / (d - c || 1))));
+        el.style.opacity = String(shown);
+        el.style.transform = motion ? `translateY(${(1 - shown) * (p < b ? 26 : -26)}px)` : '';
+        el.style.visibility = shown === 0 ? 'hidden' : 'visible';
+      });
+      const past = scrollY > film.offsetHeight - innerHeight * 0.4;
+      page.classList.toggle('past', past);
+      number.textContent = String(numberAt(p));
+    };
+
+    const loop = (time: number) => {
+      frame = requestAnimationFrame(loop);
+      const goal = target();
+      const wanted = motion ? goal : nearestStill(goal);
+      const before = progress;
+      const dt = Math.min(0.05, (time - last) / 1000);
+      last = time;
+      // The picture follows the scroll with a little weight. The factor uses real time, so 60 and 120 Hz screens feel alike.
+      progress = progress < 0 || !motion ? wanted : progress + (wanted - progress) * (1 - Math.exp(-dt * 7));
+      if (Math.abs(wanted - progress) < 0.00005) progress = wanted;
+      if (motion) {
+        pointer.x += (pointer.tx - pointer.x) * (1 - Math.exp(-dt * 4));
+        pointer.y += (pointer.ty - pointer.y) * (1 - Math.exp(-dt * 4));
+      }
+      const pointerMoves = Math.abs(pointer.tx - pointer.x) + Math.abs(pointer.ty - pointer.y) > 0.0015;
+      if (progress === before && !pointerMoves && !dirty) return; // nothing changed, so the GPU can rest
+      paint(progress);
+      if (scene && scrollY < film.offsetHeight) scene.render(progress, pointer);
+      dirty = false;
+    };
+    let last = performance.now();
+
+    const resize = () => { scene?.resize(surface.clientWidth, surface.clientHeight); dirty = true; };
+    const visibility = () => { cancelAnimationFrame(frame); if (!document.hidden) { last = performance.now(); frame = requestAnimationFrame(loop); } };
+    const move = (e: PointerEvent) => { if (e.pointerType === 'mouse') { pointer.tx = (e.clientX / innerWidth) * 2 - 1; pointer.ty = (e.clientY / innerHeight) * 2 - 1; } };
+
+    frame = requestAnimationFrame(loop);
+    document.addEventListener('visibilitychange', visibility);
+    addEventListener('pointermove', move, { passive: true });
+    const observer = new ResizeObserver(resize);
+    observer.observe(surface);
+
+    void import('./scene.ts')
+      .then((m) => m.createScene(surface, innerWidth < 760))
+      .then((ready) => {
+        if (closed) return ready.dispose();
+        scene = ready;
+        resize();
+        surface.classList.add('ready');
+        if (import.meta.env.DEV || __PREVIEW__) Object.assign(window, { turnwiseScene: scene });
+      })
+      // No WebGL: the still picture behind the canvas stays, and the text tells the story.
+      .catch((error) => console.warn('3D is not available', error));
+
+    return () => {
+      closed = true;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', visibility);
+      removeEventListener('pointermove', move);
+      scene?.dispose();
+    };
+  }, [motion]);
+
+  return (
+    <main className="landing" ref={root} key={String(motion)}>
+      <header className="top">
+        <Logo />
+        <nav>
+          <button className="motion" aria-pressed={motion} onClick={() => setMotion(!motion)}>Motion {motion ? 'on' : 'off'}</button>
+          <Link href="/demo" className="button primary">Try the demo</Link>
+        </nav>
+      </header>
+
+      <div className="film">
+        <div className="view" aria-hidden="true"><canvas ref={canvas} /></div>
+        <div className="stages">
+          <section className="stage">
+            <h1>Wait at home.</h1>
+            <p>Turnwise watches the clinic queue and tells each patient when to leave.</p>
+            <div className="actions"><Link href="/demo" className="button primary">Try the demo</Link>{!__PREVIEW__ && <Link href="/desk" className="button">Open a desk</Link>}</div>
+          </section>
+          <section className="stage">
+            <h2>Every chair is someone’s evening.</h2>
+            <p>So the chairs empty, and the queue keeps its order.</p>
+          </section>
+          <section className="stage">
+            <h2>The queue moves. Life does too.</h2>
+            <p>Dinner, homework, one more hour at the shop. Nobody has to watch a number.</p>
+          </section>
+          <section className="stage">
+            <h2>One line on your phone.</h2>
+            <p>It learns how long this doctor really takes, adds your travel time, and picks the minute.</p>
+          </section>
+          <section className="stage">
+            <h2>Then you go.</h2>
+            <p>The clinic presses one button: Next. It works without internet.</p>
+            <div className="actions"><Link href="/demo" className="button primary">Run the clinic yourself</Link></div>
+          </section>
+        </div>
+        <p className="counter" aria-hidden="true"><span>Now with the doctor</span><b ref={counter}>{numberAt(0)}</b></p>
+      </div>
+
+      <section className="proof">
+        <h2>Two phones, no internet, one queue.</h2>
+        <div className="merge" role="img" aria-label="Two desks press Next while offline. Both record: call token 13. After syncing, the queue is at 13, not 14.">
+          <div><span>Reception, offline</span><b>call token 13</b></div>
+          <div><span>Doctor’s phone, offline</span><b>call token 13</b></div>
+          <div className="result"><span>Back online</span><b>13</b></div>
+        </div>
+        <p>Turnwise never stores “add one”. It stores what happened, to whom. Two desks can say the same thing twice and the queue still moves by one.</p>
+      </section>
+
+      <section className="facts">
+        <div><h2>It admits what it does not know.</h2><p>You get a range, not a promise. When the clinic goes offline, your phone says how old the number is.</p></div>
+        <div><h2>It checks itself.</h2><p>Every predicted time is saved and compared with the real one. The clinic sees the error in minutes.</p></div>
+        <div><h2>It knows a number, not a name.</h2><p>No patient names, phone numbers or illnesses. A token and a private link are enough.</p></div>
+      </section>
+
+      <footer className="end">
+        <h2>Press Next.</h2>
+        <Link href="/demo" className="button primary">Try the demo</Link>
+        <p>Turnwise is a student project by Harshvardhan Singh. <a href="https://github.com/codename-harsh" rel="noreferrer">github.com/codename-harsh</a></p>
+      </footer>
+    </main>
+  );
+}
