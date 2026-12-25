@@ -2,7 +2,7 @@
 
 ## Release and roll back
 
-The API and the pages are both built from one commit of this repository, named in the release. To roll back, release the previous commit. On Vercel, Promote on an older deployment does the same for the pages in seconds. Migrations only add things, so the previous version of the code keeps working with the newer tables.
+The API and the pages are both built from one commit of this repository, named in the release. To roll back, release the previous commit. On Vercel, Promote on an older deployment does the same for the pages in seconds. Migrations only add things, so an older version still runs existing queues. One limit: a version from before migration 002 or 003 cannot set up a new clinic or desk, because it does not fill in the columns they added.
 
 After each release, start the `live` workflow. It runs the whole browser test against the live site. Automatic rollback is not set up: it needs a deploy token in GitHub, and with one release at a time a person can press the button.
 
