@@ -1,15 +1,21 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'wouter';
+import { openSite } from '../led/cover.ts';
+import { PageLink } from '../led/PageLink.tsx';
+import { Wall } from '../led/Wall.tsx';
 import { readFollowing } from '../lib/following.ts';
 import { Logo } from '../lib/ui.tsx';
 import { Notice } from '../patient/Notice.tsx';
-import { lineAt } from './number.ts';
+import { lineAt, numberAt } from './number.ts';
 import type { Scene } from './scene.ts';
 import './landing.css';
 
 /** Below about 45 frames a second the picture gets fewer pixels, because smooth matters more than sharp here. */
 const SLOW_FRAME_MS = 22;
 const FRAMES_TO_JUDGE = 40;
+
+const WALL_WIDE = ['Wait at home.'];
+const WALL_TALL = ['Wait', 'at home.'];
 
 /** [appears, fully there, starts to go, gone] in scroll progress. */
 const STAGES = [
@@ -95,7 +101,7 @@ export default function Landing() {
     const observer = new ResizeObserver(resize);
     observer.observe(surface);
 
-    void import('./scene.ts')
+    const room = import('./scene.ts')
       .then((m) => m.createScene(surface, innerWidth < 760))
       .then((ready) => {
         if (closed) return ready.dispose();
@@ -106,6 +112,7 @@ export default function Landing() {
       })
       // No WebGL: the still picture behind the canvas stays, and the text tells the story.
       .catch((error) => console.warn('3D is not available', error));
+    void openSite(numberAt(0), room);
 
     return () => {
       closed = true;
@@ -137,8 +144,8 @@ export default function Landing() {
             <div className="actions">
               {!__PREVIEW__ && (following
                 ? <Link href={`/t/${following.link}`} className="button primary">Back to token {following.label}</Link>
-                : <Link href="/c" className="button primary">Connect to my clinic</Link>)}
-              <Link href="/demo" className={__PREVIEW__ ? 'button primary' : 'button'}>Try the demo</Link>
+                : <PageLink href="/c" className="button primary">Connect to my clinic</PageLink>)}
+              <PageLink href="/demo" className={__PREVIEW__ ? 'button primary' : 'button'}>Try the demo</PageLink>
             </div>
           </section>
           <section className="stage">
@@ -156,7 +163,7 @@ export default function Landing() {
           <section className="stage">
             <h2>Walk in near your turn.</h2>
             <p>You skip the hours in a chair, not your place in the line.</p>
-            <div className="actions"><Link href="/demo" className="button primary">Try it with two phones</Link></div>
+            <div className="actions"><PageLink href="/demo" className="button primary">Try it with two phones</PageLink></div>
           </section>
         </div>
       </div>
@@ -177,7 +184,7 @@ export default function Landing() {
           <div><span>Doctor’s phone, offline</span><b>call token 13</b></div>
           <div className="result"><span>Back online</span><b>13</b></div>
         </div>
-        <p>Turnwise never stores “add one”. It stores what happened, to whom. Two desks can say the same thing twice and the queue still moves by one.</p>
+        <p className="read">Turnwise never stores “add one”. It stores what happened, to whom. Two desks can say the same thing twice and the queue still moves by one.</p>
       </section>
 
       <section className="facts">
@@ -187,9 +194,12 @@ export default function Landing() {
       </section>
 
       <footer className="end">
-        <h2>Wait at home.</h2>
-        <div className="actions">{!__PREVIEW__ && <Link href="/c" className="button primary">Connect to my clinic</Link>}<Link href="/demo" className="button">Try the demo</Link></div>
-        <p>Turnwise is a student project by Harshvardhan Singh. <a href="https://github.com/codename-harsh" rel="noreferrer">github.com/codename-harsh</a></p>
+        <h2 className="unseen">Wait at home.</h2>
+        <Wall wide={WALL_WIDE} tall={WALL_TALL} />
+        <div className="end-row">
+          <div className="actions">{!__PREVIEW__ && <PageLink href="/c" className="button primary">Connect to my clinic</PageLink>}<PageLink href="/demo" className="button">Try the demo</PageLink></div>
+          <p>Turnwise is a student project by Harshvardhan Singh. <a href="https://github.com/codename-harsh" rel="noreferrer">github.com/codename-harsh</a></p>
+        </div>
       </footer>
     </main>
   );

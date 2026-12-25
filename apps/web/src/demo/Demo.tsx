@@ -1,10 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Link } from 'wouter';
 import {
   buildQueue, clinicDay, Desk, HybridClock, MemoryStorage, patientView, predict, sessionId, statusLine,
   type EventBody, type QueueEvent, type Transport,
 } from '@turnwise/core';
 import { Panel } from '../desk/Panel.tsx';
+import { PageLink } from '../led/PageLink.tsx';
 import { useLang } from '../lib/i18n.ts';
 import { Logo, useNow } from '../lib/ui.tsx';
 import { Notice } from '../patient/Notice.tsx';
@@ -89,7 +89,7 @@ export default function Demo() {
   return (
     <main className="demo">
       <header className="demo-head">
-        <Link href="/"><Logo /></Link>
+        <PageLink href="/" aria-label="Turnwise"><Logo /></PageLink>
         <h1>Press Next. Watch the patient’s phone.</h1>
         <p>Then try to break it: turn the internet off on both desks, press Next on each, and turn it back on. The queue moves by one patient, not two.</p>
         <div className="demo-tools"><button onClick={reset}>Start over</button><button onClick={toggle} lang={lang === 'en' ? 'hi' : 'en'}>{lang === 'en' ? 'हिन्दी' : 'English'}</button></div>

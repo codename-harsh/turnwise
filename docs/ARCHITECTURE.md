@@ -80,3 +80,5 @@ Edge functions normally start close to the visitor. For this API that is the wro
 ## Landing page
 
 `apps/web/src/landing/scene.ts` is one scene and one camera path. Everything on screen is computed from scroll progress, 0 to 1, so scrolling up is the same film backwards. All shapes are made in code. The city is one instanced mesh with a shader that draws and lights the windows. Frames are drawn only when something changes. When frames take longer than 22 ms, the picture is drawn with fewer pixels. With reduced motion there are five still views, and without WebGL a picture.
+
+`apps/web/src/led/led.ts` is the clinic's display board as one small shader, used three times. It counts up while the 3D room really loads and stops at the number that hangs on the wall of that room. It covers the change between public pages, starting at the pressed button. It is the wall of lights at the end of the page. The desk and patient pages use none of it, because a tool must open at once. Any touch, key or scroll skips the opening, and a slow phone waits 3.2 seconds at most.

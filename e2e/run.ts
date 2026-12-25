@@ -90,8 +90,10 @@ try {
   const joinCode = await a.page.locator('.join-code').innerText();
   await a.page.getByRole('button', { name: 'Desk', exact: true }).click();
   await relative.page.goto(url);
+  await relative.page.locator('.cover').waitFor({ state: 'detached' }); // the opening ends by itself
   await relative.page.getByRole('link', { name: 'Connect to my clinic' }).first().click();
   await relative.page.getByLabel('Clinic code').fill(joinCode.toLowerCase());
+  await relative.page.locator('.cover').waitFor({ state: 'detached' });
   await shot(relative.page, 'connect-code');
   await press(relative.page, 'Connect');
   await eventually(() => relative.page.locator('.lines b').innerText(), '2', 'the clinic page shows the number');

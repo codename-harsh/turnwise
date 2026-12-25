@@ -24,8 +24,8 @@
 @keyframes drop { from { transform: translateY(-140%); opacity: 0; } }
 .stages, .live { transition: opacity .3s; }
 .past .stages, .past .live { opacity: 0; visibility: hidden; }
-.clinic, .proof, .facts, .end { position: relative; z-index: 2; background: var(--bg); padding: clamp(80px, 14vh, 160px) var(--gutter); }
-.proof h2, .end h2 { font-size: clamp(3rem, 7vw, 6.4rem); font-weight: 800; line-height: .9; max-width: 12ch; }
+.clinic, .proof, .facts { position: relative; z-index: 2; background: var(--bg); padding: clamp(80px, 14vh, 160px) var(--gutter); }
+.proof h2 { font-size: clamp(3rem, 7vw, 6.4rem); font-weight: 800; line-height: .9; max-width: 12ch; }
 .clinic { display: grid; gap: 36px clamp(32px, 6vw, 96px); align-items: center; }
 .clinic h2 { font-size: clamp(3rem, 7vw, 6.4rem); font-weight: 800; line-height: .9; max-width: 11ch; }
 .clinic p { font-size: 1.2rem; max-width: 46ch; margin-bottom: 24px; }
@@ -49,9 +49,11 @@
 .facts h2 { font-size: clamp(1.9rem, 3vw, 2.7rem); margin-bottom: 14px; }
 .facts p { color: var(--muted); max-width: 40ch; }
 @media (min-width: 900px) { .facts { grid-template-columns: 1.2fr 1fr 1fr; } }
+.end { position: relative; z-index: 2; background: var(--bg); border-top: 1px solid var(--line); }
+.end-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px 40px; padding: 28px var(--gutter) 40px; }
 .end .actions { margin-top: 0; }
-.end { border-top: 1px solid var(--line); display: grid; gap: 28px; justify-items: start; }
 .end p { color: var(--muted); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .end a:not(.button) { color: var(--ink); }
 @media (max-aspect-ratio: 85/100) { .view { background-image: url('./still-tall.webp'); } }
 @media (max-width: 759px) {
@@ -63,3 +65,10 @@
   .live p { display: none; }
 }
 .past .top { background: var(--bg); }
+/* The paragraph lights up at the pace it is read. Browsers without scroll timelines show it as plain text. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .read { color: transparent; background: linear-gradient(100deg, var(--ink) 45%, #3a423e 55%) 100% 0 / 260% 100%; background-clip: text; -webkit-background-clip: text; animation: read linear both; animation-timeline: view(); animation-range: cover 12% cover 52%; }
+  }
+}
+@keyframes read { to { background-position: 0 0; } }
