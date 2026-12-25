@@ -37,7 +37,7 @@ const BATCH = 200;
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 20_000];
 
 /**
- * A reception desk. Every press is saved on the device first and sent later, so the queue
+ * One doctor's queue as one reception phone sees it. Every press is saved on the device first and sent later, so the queue
  * keeps moving without internet. The same class runs in the app, the demo and the tests.
  */
 export class Desk {
@@ -52,7 +52,7 @@ export class Desk {
   private stopped = false;
 
   constructor(
-    private readonly device: { id: string; lane: string; clinicId: string },
+    private readonly device: { id: string; lane: string; queueId: string },
     private readonly storage: DeskStorage,
     private readonly transport: Transport,
     private readonly wallClock: () => number = Date.now,
@@ -189,7 +189,7 @@ export class Desk {
   }
 
   private today(): string {
-    return sessionId(this.device.clinicId, clinicDay(this.now()));
+    return sessionId(this.device.queueId, clinicDay(this.now()));
   }
 
   private show(session: string, stored: StoredSession): void {

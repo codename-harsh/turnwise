@@ -56,4 +56,4 @@ export function clinicDay(at: number, timeZone = 'Asia/Kolkata'): string {
 }
 
 /** Derived, never handed out, so an offline desk can open a new day by itself. */
-export const sessionId = (clinicId: string, day: string): string => `${clinicId}:${day}`;
+export const sessionId = (queueId: string, day: string): string => `${queueId}:${day}`;

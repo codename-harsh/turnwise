@@ -1,38 +1,59 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
-import { newId, type ClinicInfo } from '@turnwise/core';
+import { newId, type ClinicInfo, type QueueInfo } from '@turnwise/core';
 import type { Db, Query } from './db.ts';
 
 export interface Device { id: string; clinicId: string; lane: string; name: string }
 export interface Pairing { clinic: ClinicInfo; device: Device; secret: string }
+export type DoctorInput = Omit<QueueInfo, 'id'>;
 
 const PAIR_CODE_MINUTES = 10;
+export const MAX_DOCTORS = 12;
 /** Secrets are long and random, so a fast hash is enough. Only the hash is stored. */
-const hash = (secret: string): string => createHash('sha256').update(secret).digest('hex');
+export const hash = (secret: string): string => createHash('sha256').update(secret).digest('hex');
 const newSecret = (): string => randomBytes(32).toString('base64url');
-
-const CLINIC = 'id, name, doctor, average_minutes AS "averageMinutes"';
 
 export class Clinics {
   constructor(private readonly db: Db) {}
 
-  async create(input: Omit<ClinicInfo, 'id'>, deviceName: string): Promise<Pairing & { recoveryKey: string }> {
-    const clinic: ClinicInfo = { id: newId(10), ...input };
+  async create(name: string, doctor: DoctorInput, deviceName: string): Promise<Pairing & { recoveryKey: string }> {
+    const id = newId(10);
     // Groups of five are easier to copy onto paper.
     const recoveryKey = newId(25).match(/.{5}/g)!.join('-');
     return this.db.transaction(async (query) => {
-      await query('INSERT INTO clinics (id, name, doctor, average_minutes, recovery_hash) VALUES ($1, $2, $3, $4, $5)',
-        [clinic.id, clinic.name, clinic.doctor, clinic.averageMinutes, hash(recoveryKey)]);
-      return { ...(await this.addDevice(query, clinic, deviceName)), recoveryKey };
+      await query('INSERT INTO clinics (id, name, recovery_hash) VALUES ($1, $2, $3)', [id, name, hash(recoveryKey)]);
+      await insertQueue(query, id, doctor);
+      return { ...(await this.addDevice(query, id, deviceName)), recoveryKey };
     });
   }
 
-  async get(id: string): Promise<ClinicInfo | undefined> {
-    return (await this.db.query<ClinicInfo>(`SELECT ${CLINIC} FROM clinics WHERE id = $1`, [id]))[0];
+  get = (id: string): Promise<ClinicInfo | null> => readClinic(this.db.query, id);
+
+  async rename(id: string, name: string): Promise<void> {
+    await this.db.query('UPDATE clinics SET name = $2 WHERE id = $1', [id, name]);
   }
 
-  async update(id: string, input: Omit<ClinicInfo, 'id'>): Promise<ClinicInfo> {
-    await this.db.query('UPDATE clinics SET name = $2, doctor = $3, average_minutes = $4 WHERE id = $1', [id, input.name, input.doctor, input.averageMinutes]);
-    return { id, ...input };
+  /** Returns false when the clinic already has as many doctors as one screen can show. */
+  async addDoctor(clinicId: string, doctor: DoctorInput): Promise<boolean> {
+    return this.db.transaction(async (query) => {
+      const clinic = await readClinic(query, clinicId, true);
+      if (!clinic || clinic.queues.length >= MAX_DOCTORS) return false;
+      await insertQueue(query, clinicId, doctor);
+      return true;
+    });
+  }
+
+  async updateDoctor(clinicId: string, queueId: string, doctor: DoctorInput): Promise<boolean> {
+    return (await this.db.query('UPDATE queues SET doctor = $3, average_minutes = $4 WHERE clinic_id = $1 AND id = $2 AND removed_at IS NULL RETURNING 1',
+      [clinicId, queueId, doctor.doctor, doctor.averageMinutes])).length > 0;
+  }
+
+  /** The history stays. A clinic always keeps at least one doctor. */
+  async removeDoctor(clinicId: string, queueId: string): Promise<boolean> {
+    return this.db.transaction(async (query) => {
+      const clinic = await readClinic(query, clinicId, true);
+      if (!clinic || clinic.queues.length < 2) return false;
+      return (await query('UPDATE queues SET removed_at = now() WHERE clinic_id = $1 AND id = $2 AND removed_at IS NULL RETURNING 1', [clinicId, queueId])).length > 0;
+    });
   }
 
   async createPairCode(clinicId: string): Promise<{ code: string; expiresAt: number }> {
@@ -53,21 +74,19 @@ export class Clinics {
       const found = /^\d{6}$/.test(secret)
         ? await query<{ clinic_id: string }>('DELETE FROM pair_codes WHERE code_hash = $1 AND expires_at > now() RETURNING clinic_id', [hash(secret)])
         : await query<{ clinic_id: string }>('SELECT id AS clinic_id FROM clinics WHERE recovery_hash = $1', [hash(secret)]);
-      if (!found[0]) return null;
-      const [clinic] = await query<ClinicInfo>(`SELECT ${CLINIC} FROM clinics WHERE id = $1 FOR UPDATE`, [found[0].clinic_id]);
-      return this.addDevice(query, clinic!, deviceName);
+      return found[0] ? this.addDevice(query, found[0].clinic_id, deviceName) : null;
     });
   }
 
   async authenticate(secret: string | undefined): Promise<Device | null> {
     if (!secret) return null;
     const [device] = await this.db.query<Device>(
-      'UPDATE devices SET seen_at = now() WHERE token_hash = $1 AND removed_at IS NULL RETURNING id, clinic_id AS "clinicId", lane, name', [hash(secret)]);
+      'SELECT id, clinic_id AS "clinicId", lane, name FROM devices WHERE token_hash = $1 AND removed_at IS NULL', [hash(secret)]);
     return device ?? null;
   }
 
-  devices(clinicId: string): Promise<(Device & { seenAt: string })[]> {
-    return this.db.query('SELECT id, lane, name, seen_at AS "seenAt" FROM devices WHERE clinic_id = $1 AND removed_at IS NULL ORDER BY lane', [clinicId]);
+  devices(clinicId: string): Promise<Omit<Device, 'clinicId'>[]> {
+    return this.db.query('SELECT id, lane, name FROM devices WHERE clinic_id = $1 AND removed_at IS NULL ORDER BY length(lane), lane', [clinicId]);
   }
 
   /** Lanes are never reused, so an old slip can never carry the same number as a new one. */
@@ -75,13 +94,27 @@ export class Clinics {
     return (await this.db.query('UPDATE devices SET removed_at = now() WHERE clinic_id = $1 AND id = $2 AND removed_at IS NULL RETURNING 1', [clinicId, id])).length > 0;
   }
 
-  private async addDevice(query: Query, clinic: ClinicInfo, name: string): Promise<Pairing> {
-    const [{ count }] = await query<{ count: number }>('SELECT count(*)::int AS count FROM devices WHERE clinic_id = $1', [clinic.id]) as [{ count: number }];
-    const device: Device = { id: newId(12), clinicId: clinic.id, lane: laneName(count), name };
+  private async addDevice(query: Query, clinicId: string, name: string): Promise<Pairing> {
+    const clinic = (await readClinic(query, clinicId, true))!; // locked, so two phones cannot get one lane
+    const [row] = await query<{ count: number }>('SELECT count(*)::int AS count FROM devices WHERE clinic_id = $1', [clinicId]);
+    const device: Device = { id: newId(12), clinicId, lane: laneName(row!.count), name };
     const secret = newSecret();
-    await query('INSERT INTO devices (id, clinic_id, name, lane, token_hash) VALUES ($1, $2, $3, $4, $5)', [device.id, clinic.id, name, device.lane, hash(secret)]);
+    await query('INSERT INTO devices (id, clinic_id, name, lane, token_hash) VALUES ($1, $2, $3, $4, $5)', [device.id, clinicId, name, device.lane, hash(secret)]);
     return { clinic, device, secret };
   }
+}
+
+async function readClinic(query: Query, id: string, lock = false): Promise<ClinicInfo | null> {
+  const [clinic] = await query<{ id: string; name: string }>(`SELECT id, name FROM clinics WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
+  if (!clinic) return null;
+  const queues = await query<QueueInfo>(
+    'SELECT id, doctor, average_minutes AS "averageMinutes" FROM queues WHERE clinic_id = $1 AND removed_at IS NULL ORDER BY created_at, id', [id]);
+  return { ...clinic, queues };
+}
+
+async function insertQueue(query: Query, clinicId: string, { doctor, averageMinutes }: DoctorInput): Promise<void> {
+  // clock_timestamp, because now() is the same for everything inside one transaction.
+  await query('INSERT INTO queues (id, clinic_id, doctor, average_minutes, created_at) VALUES ($1, $2, $3, $4, clock_timestamp())', [newId(10), clinicId, doctor, averageMinutes]);
 }
 
 /** 0 is A, 25 is Z, 26 is AA. */

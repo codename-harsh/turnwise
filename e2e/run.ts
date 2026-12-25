@@ -4,16 +4,14 @@
  */
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { chromium, type BrowserContext, type Page } from 'playwright-core';
-import { createApp } from '../apps/server/src/app.ts';
-import { openDb } from '../apps/server/src/db.ts';
+import { startServer } from '../apps/server/src/main.ts';
 
 const shots = process.env.SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
-const db = await openDb(undefined, 'memory://');
-const app = await createApp({ db, webRoot: fileURLToPath(new URL('../apps/web/dist', import.meta.url)), tickMs: 1_000, strictLimit: 1_000 });
-const url = await app.listen({ port: 0, host: '127.0.0.1' });
+const remote = process.env.URL; // set it to check a site that is already online
+const server = remote ? undefined : await startServer({ port: 0, dataDir: 'memory://', production: false });
+const url = remote ?? `http://localhost:${server!.port}`;
 const browser = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }), args: ['--no-sandbox'] });
 const problems: string[] = [];
 
@@ -141,10 +139,40 @@ try {
   await press(a.page, 'Call now');
   await patient.page.getByText('Your turn', { exact: true }).waitFor();
   await shot(patient.page, 'patient-turn');
-  await press(a.page, 'Setup');
+  await a.page.getByRole('button', { name: 'Setup' }).click();
   await a.page.getByText('Patients seen').waitFor();
   await shot(a.page, 'setup');
   step('patient is called, and the desk shows measured numbers');
+
+  // A second doctor appears on the other desk and on the TV by itself.
+  await press(a.page, 'Add another doctor');
+  const form = a.page.locator('form', { has: a.page.getByRole('button', { name: 'Add this doctor' }) });
+  await form.getByLabel('Doctor').fill('Dr Second');
+  await press(a.page, 'Add this doctor');
+  await a.page.getByRole('button', { name: 'Desk', exact: true }).click();
+  await press(a.page, /^Dr Second/);
+  await eventually(() => number(a.page), '–', 'the second doctor starts with an empty line');
+  await press(a.page, 'New token'); await press(a.page, 'Done');
+  await new Promise((r) => setTimeout(r, 1_300));
+  await press(a.page, /^Next/);
+  await b.page.getByRole('button', { name: /^Dr Second/ }).click({ timeout: 30_000 });
+  await eventually(() => number(b.page), '1', 'the other desk sees the second doctor');
+  await tv.page.reload();
+  await eventually(() => tv.page.locator('.board-number').allInnerTexts().then((n) => n.join(' ')), '7 1', 'TV shows both doctors');
+  await shot(tv.page, 'tv-two');
+  await shot(a.page, 'desk-two');
+  step('two doctors, each with a separate line');
+
+  // The notification itself, handed to the service worker the way a push service does it.
+  await patient.context.grantPermissions(['notifications'], { origin: url });
+  const cdp = await patient.context.newCDPSession(patient.page);
+  const registered = new Promise<string>((resolve) => cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => { const r = e.registrations[0]; if (r) resolve(r.registrationId); }));
+  await cdp.send('ServiceWorker.enable');
+  await patient.page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  const message = { title: 'Time to leave', body: 'Token 7', url: new URL(link).pathname, tag: 'x' };
+  for (let i = 0; i < 2; i++) await cdp.send('ServiceWorker.deliverPushMessage', { origin: url, registrationId: await registered, data: JSON.stringify(message) });
+  await eventually(() => patient.page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.title).join()), 'Time to leave', 'a repeated push shows one notification');
+  step('a push message shows one notification, even when it arrives twice');
 
   // Landing page to demo and back, by clicking.
   const visitor = await phone('visitor', { reducedMotion: 'reduce' });
@@ -166,6 +194,5 @@ try {
   step('no page errors, nothing scrolls sideways');
 } finally {
   await browser.close();
-  await app.close();
-  await db.close();
+  await server?.stop();
 }

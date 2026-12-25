@@ -10,7 +10,7 @@ const DEFAULT_TRAVEL = 20;
 
 export default function PatientPage({ token }: { token: string }) {
   const { lang, t, toggle } = useLang();
-  const { data, connected, missing } = useLive<PatientView>(`/t/${token}/live`);
+  const { data, connected, missing } = useLive<PatientView>(`/t/${token}`);
   const [travel, setTravel] = useState(() => Number(read('turnwise-travel')) || DEFAULT_TRAVEL);
   const [alerts, setAlerts] = useState<AlertState>(() => currentAlertState(read('turnwise-alert') === token));
   const [failed, setFailed] = useState(false);
@@ -18,6 +18,14 @@ export default function PatientPage({ token }: { token: string }) {
   const [offset, setOffset] = useState(0);
   useEffect(() => { if (data) setOffset(data.serverTime - Date.now()); }, [data]);
   const now = useNow(5_000) + offset;
+
+  // On an iPhone the page must be on the Home Screen to get alerts, and has to open this token there.
+  useEffect(() => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel=manifest]');
+    const before = link?.getAttribute('href');
+    link?.setAttribute('href', `/api/t/${token}/manifest.webmanifest`);
+    return () => { if (before) link?.setAttribute('href', before); };
+  }, [token]);
 
   const enable = async (minutes = travel) => {
     const result = await turnOnAlerts(token, minutes, lang);

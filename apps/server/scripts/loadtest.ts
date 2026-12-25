@@ -5,23 +5,23 @@
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { clinicDay, HybridClock, newId, sessionId, type EventBody } from '@turnwise/core';
+import { clinicDay, HybridClock, newId, sessionId, type ClinicInfo, type EventBody } from '@turnwise/core';
 
 const phones = Number(process.argv[2] ?? 1_000), presses = 20, tokens = 60, port = 4_600;
 const base = `http://127.0.0.1:${port}`;
 const server = spawn(process.execPath, ['--import', 'tsx', fileURLToPath(new URL('../src/main.ts', import.meta.url))], {
-  env: { ...process.env, PORT: String(port), DATA_DIR: 'memory://', REQUESTS_PER_MINUTE: '10000000', NODE_ENV: 'development' }, stdio: ['ignore', 'ignore', 'inherit'],
+  env: { ...process.env, PORT: String(port), DATA_DIR: 'memory://', NODE_ENV: 'development' }, stdio: ['ignore', 'ignore', 'inherit'],
 });
 try {
   for (let i = 0; ; i++) {
-    if (await fetch(`${base}/healthz`).then((r) => r.ok, () => false)) break;
+    if (await fetch(`${base}/api/health`).then((r) => r.ok, () => false)) break;
     if (i > 100) throw new Error('server did not start');
     await new Promise((r) => setTimeout(r, 100));
   }
   const created = await fetch(`${base}/api/clinics`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Load', doctor: 'Dr', averageMinutes: 6, deviceName: 'd' }) });
   const cookie = created.headers.get('set-cookie')!.split(';')[0]!;
-  const { device } = await created.json() as { device: { id: string; clinicId: string } };
-  const clock = new HybridClock(device.id), session = sessionId(device.clinicId, clinicDay(Date.now()));
+  const { device, clinic } = await created.json() as { device: { id: string }; clinic: ClinicInfo };
+  const clock = new HybridClock(device.id), session = sessionId(clinic.queues[0]!.id, clinicDay(Date.now()));
   const send = async (bodies: EventBody[]) => {
     const at = Date.now();
     const r = await fetch(`${base}/api/sync`, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ session, cursor: 1e6, events: bodies.map((body) => ({ id: newId(), device: device.id, hlc: clock.tick(at), at, body })) }) });

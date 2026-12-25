@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Link } from 'wouter';
 import {
   buildQueue, clinicDay, Desk, HybridClock, MemoryStorage, patientView, predict, sessionId,
-  type ClinicInfo, type EventBody, type QueueEvent, type Transport,
+  type EventBody, type QueueEvent, type Transport,
 } from '@turnwise/core';
 import { Panel } from '../desk/Panel.tsx';
 import { useLang } from '../lib/i18n.ts';
@@ -12,7 +12,8 @@ import '../desk/desk.css';
 import './demo.css';
 
 const MIN = 60_000;
-const CLINIC: ClinicInfo = { id: 'demo', name: 'Sample Clinic', doctor: 'Dr Sample', averageMinutes: 6 };
+const QUEUE = 'demo';
+const CLINIC = { name: 'Sample Clinic', doctor: 'Dr Sample', averageMinutes: 6 };
 const YOU = 'demo-token-18';
 const PAST_MINUTES = [7, 4, 9, 5, 6, 11, 3, 6, 8, 5, 7];
 
@@ -35,8 +36,8 @@ function createDemo() {
     };
     // Both desks start with the queue already on the phone, so they can go offline at once.
     const storage = new MemoryStorage();
-    storage.sessions.set(sessionId(CLINIC.id, clinicDay(Date.now())), { events: [...log], pending: [], cursor: log.length });
-    const desk = new Desk({ id, lane, clinicId: CLINIC.id }, storage, transport);
+    storage.sessions.set(sessionId(QUEUE, clinicDay(Date.now())), { events: [...log], pending: [], cursor: log.length });
+    const desk = new Desk({ id, lane, queueId: QUEUE }, storage, transport);
     listeners.add(() => { if (link.online) void desk.sync(); });
     return { desk, setOnline(online: boolean) { link.online = online; void desk.sync(); } };
   };
@@ -79,7 +80,7 @@ export default function Demo() {
   }, [demo]);
 
   const state = buildQueue(demo.log);
-  const view = patientView(state, predict(state, { now, averageMinutes: CLINIC.averageMinutes }), YOU, CLINIC, now, now)!;
+  const view = patientView(state, predict(state, { now, averageMinutes: CLINIC.averageMinutes }), YOU, { name: CLINIC.name, doctor: CLINIC.doctor }, now, now)!;
   const flip = (key: 'a' | 'b') => { const value = !online[key]; setOnline({ ...online, [key]: value }); demo[key].setOnline(value); };
   const reset = () => { setOnline({ a: true, b: true }); setDemo(createDemo()); };
 

@@ -1,240 +1,281 @@
-import cookie from '@fastify/cookie';
-import rateLimit from '@fastify/rate-limit';
-import staticFiles from '@fastify/static';
-import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { clinicDay, HLC_PATTERN, parseBody, sessionId, type ClinicInfo, type QueueEvent } from '@turnwise/core';
+import { timingSafeEqual } from 'node:crypto';
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { HTTPException } from 'hono/http-exception';
+import { clinicDay, HLC_PATTERN, parseBody, type QueueEvent } from '@turnwise/core';
 import { Alerts, webPushSender, type PushSender } from './alerts.ts';
-import { Clinics, type Device, type Pairing } from './clinics.ts';
+import { Clinics, type Device, type DoctorInput, type Pairing } from './clinics.ts';
 import type { Db } from './db.ts';
-import { Live, type LiveSession } from './live.ts';
+import { fail, idParam, oneOf, readJson, text, whole, type Input } from './input.ts';
+import { RateLimits } from './limits.ts';
+import { Live, type Listener, type LiveSession } from './live.ts';
 import { EventLog } from './log.ts';
-import { clinicStats } from './stats.ts';
+import { queueStats } from './stats.ts';
 
 export interface AppOptions {
   db: Db;
-  webRoot?: string;
+  /** Where the request came from. It depends on what stands in front of the server. */
+  clientAddress: (c: Context) => string;
   secureCookies?: boolean;
-  trustProxy?: boolean;
   contact?: string;
-  logger?: boolean;
   /** Tests replace the real push service. */
   push?: { publicKey: string; send: PushSender };
-  tickMs?: number;
+  pollMs?: number;
+  beatMs?: number;
+  /** Hosts that stop a worker after some time get streams that end by themselves before that. */
+  streamSeconds?: number;
+  /** Lets work go on after the reply has been sent, on hosts that would otherwise stop it. */
+  background?: (work: Promise<unknown>) => void;
   strictLimit?: number;
-  requestsPerMinute?: number;
+}
+
+export interface App {
+  fetch: Hono['fetch'];
+  request: Hono['request'];
+  hono: Hono;
+  /** Must run about once a minute: alerts depend on time passing, not only on someone pressing a button. */
+  tick(): Promise<void>;
+  stop(): void;
 }
 
 const COOKIE = 'turnwise_desk';
 const YEAR = 365 * 86_400;
 const DAY_MS = 86_400_000;
-const MAX_BUFFERED = 64 * 1024;
+/** A phone that stopped reading would otherwise fill the server's memory. */
+const MAX_WAITING_MESSAGES = 30;
 
-const text = (max: number) => ({ type: 'string', minLength: 1, maxLength: max, pattern: '\\S' });
-const id = { type: 'string', pattern: '^[\\w-]{6,64}$' };
-const body = (properties: object, required = Object.keys(properties)) => ({ body: { type: 'object', additionalProperties: false, required, properties } });
-const params = (properties: object) => ({ params: { type: 'object', properties } });
-const clinicFields = { name: text(80), doctor: text(80), averageMinutes: { type: 'integer', minimum: 1, maximum: 120 } };
-
-export async function createApp(options: AppOptions): Promise<FastifyInstance> {
+export async function createApp(options: AppOptions): Promise<App> {
   const { db } = options;
-  const app = Fastify({
-    trustProxy: options.trustProxy ?? false,
-    bodyLimit: 256 * 1024,
-    forceCloseConnections: true, // live streams never end by themselves
-    logger: options.logger ? { serializers: { req: (r) => ({ method: r.method, url: maskLinks(r.url) }) } } : false,
-  });
   const clinics = new Clinics(db);
   const log = new EventLog(db);
-  const live = new Live(db, log, clinics);
+  const live = new Live(db, log, clinics, options.pollMs ?? 1_000, options.beatMs ?? 15_000);
+  const limits = new RateLimits(db);
   const push = options.push ?? (await webPushSender(db, options.contact ?? 'mailto:admin@example.com'));
   const alerts = new Alerts(db, live, push.send);
-  const report = (error: unknown): void => app.log.error(error);
-  live.onChange = () => void alerts.run().catch(report);
+  const background = options.background ?? ((work: Promise<unknown>) => void work.catch((error) => console.error('background work failed', error)));
 
-  await app.register(cookie);
-  // One clinic's patients often share a single Wi-Fi address, so the general limit is generous.
-  await app.register(rateLimit, { max: options.requestsPerMinute ?? 1_200, timeWindow: '1 minute' });
-  const strict = { rateLimit: { max: options.strictLimit ?? 10, timeWindow: '1 minute' } };
-
-  app.addHook('onSend', async (_request, reply) => {
-    reply.header('X-Content-Type-Options', 'nosniff');
-    // A patient's address is their key, so it must not leak to other sites.
-    reply.header('Referrer-Policy', 'no-referrer');
-    reply.header('Content-Security-Policy',
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  const app = new Hono();
+  app.use('/api/*', bodyLimit({ maxSize: 256 * 1024, onError: () => { throw fail(413, 'Too much at once.'); } }));
+  app.use('/api/*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Referrer-Policy', 'no-referrer');
   });
 
-  const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
-  const requireDesk = async (request: FastifyRequest): Promise<Device> => {
-    const device = await clinics.authenticate(request.cookies[COOKIE]);
+  const strict = async (c: Context, name: string, everyone?: number): Promise<void> => {
+    const max = options.strictLimit ?? 10;
+    const ok = await limits.allow(name, options.clientAddress(c), max, 60) && (!everyone || await limits.allow(name, 'everyone', Math.max(everyone, max), 60));
+    if (!ok) throw fail(429, 'Too many tries. Please wait a minute.');
+  };
+  const desk = async (c: Context): Promise<Device> => {
+    const device = await clinics.authenticate(getCookie(c, COOKIE));
     if (!device) throw fail(401, 'This desk is not connected to a clinic.');
     return device;
   };
-  const sessionOfToken = async (token: string): Promise<LiveSession> => {
+  const signIn = (c: Context, { clinic, device, secret }: Pairing) => {
+    setCookie(c, COOKIE, secret, { path: '/api', httpOnly: true, sameSite: 'Lax', secure: options.secureCookies ?? false, maxAge: YEAR });
+    return { clinic, device };
+  };
+  const doctorOf = (input: Input): DoctorInput => ({ doctor: text(input, 'doctor', 80), averageMinutes: whole(input, 'averageMinutes', 1, 120) });
+  const tokenSession = async (token: string): Promise<LiveSession> => {
     const found = await log.sessionOf(token);
     const session = found ? await live.get(found) : null;
     if (!session?.state.tokens.has(token)) throw fail(404, 'This token is not known yet.');
     return session;
   };
-  const signIn = (reply: FastifyReply, { clinic, device, secret }: Pairing) => {
-    reply.setCookie(COOKIE, secret, { path: '/api', httpOnly: true, sameSite: 'lax', secure: options.secureCookies ?? false, maxAge: YEAR });
-    return { clinic, device };
-  };
 
-  app.get('/healthz', async () => { await db.query('SELECT 1'); return { ok: true }; });
+  app.get('/api/health', async (c) => { await db.query('SELECT 1'); return c.json({ ok: true }); });
 
-  // Clinic and desks
+  // Clinic, doctors and desks
 
-  app.post<{ Body: Omit<ClinicInfo, 'id'> & { deviceName: string } }>('/api/clinics',
-    { config: strict, schema: body({ ...clinicFields, deviceName: text(40) }) }, async (request, reply) => {
-      const { deviceName, ...clinic } = request.body;
-      const created = await clinics.create(clinic, deviceName);
-      return { ...signIn(reply, created), recoveryKey: created.recoveryKey };
-    });
-
-  app.post<{ Body: { code: string; deviceName: string } }>('/api/pair',
-    { config: strict, schema: body({ code: text(40), deviceName: text(40) }) }, async (request, reply) => {
-      const paired = await clinics.pair(request.body.code, request.body.deviceName);
-      if (!paired) throw fail(400, 'That code is wrong or has expired.');
-      return signIn(reply, paired);
-    });
-
-  app.post('/api/pair-codes', { config: strict }, async (request) => clinics.createPairCode((await requireDesk(request)).clinicId));
-  app.get('/api/devices', async (request) => clinics.devices((await requireDesk(request)).clinicId));
-  app.delete<{ Params: { id: string } }>('/api/devices/:id', { schema: params({ id }) }, async (request, reply) => {
-    const device = await requireDesk(request);
-    return { removed: await clinics.removeDevice(device.clinicId, request.params.id) };
+  app.post('/api/clinics', async (c) => {
+    await strict(c, 'create');
+    const input = await readJson(c);
+    const created = await clinics.create(text(input, 'name', 80), doctorOf(input), text(input, 'deviceName', 40));
+    return c.json({ ...signIn(c, created), recoveryKey: created.recoveryKey });
   });
-  app.put<{ Body: Omit<ClinicInfo, 'id'> }>('/api/clinic', { schema: body(clinicFields) }, async (request, reply) => {
-    const device = await requireDesk(request);
-    const clinic = await clinics.update(device.clinicId, request.body);
-    const session = await live.get(sessionId(clinic.id, clinicDay(Date.now())));
-    if (session) { session.clinic = clinic; live.refresh(session); }
-    return clinic;
+  app.post('/api/pair', async (c) => {
+    // Six digits can be guessed by a patient attacker with many addresses, so there is a limit for everyone together too.
+    await strict(c, 'pair', 60);
+    const input = await readJson(c);
+    const paired = await clinics.pair(text(input, 'code', 40), text(input, 'deviceName', 40));
+    if (!paired) throw fail(400, 'That code is wrong or has expired.');
+    return c.json(signIn(c, paired));
   });
-  app.get('/api/stats', async (request, reply) => {
-    const device = await requireDesk(request);
-    return clinicStats(db, log, device.clinicId, (await clinics.get(device.clinicId))!.averageMinutes);
+  app.post('/api/sign-out', async (c) => {
+    const device = await clinics.authenticate(getCookie(c, COOKIE));
+    if (device) await clinics.removeDevice(device.clinicId, device.id);
+    deleteCookie(c, COOKIE, { path: '/api' });
+    return c.json({ ok: true });
+  });
+  app.post('/api/pair-codes', async (c) => { const device = await desk(c); await strict(c, 'code'); return c.json(await clinics.createPairCode(device.clinicId)); });
+  app.get('/api/devices', async (c) => c.json(await clinics.devices((await desk(c)).clinicId)));
+  app.delete('/api/devices/:id', async (c) => c.json({ removed: await clinics.removeDevice((await desk(c)).clinicId, idParam(c, 'id')) }));
+  app.get('/api/clinic', async (c) => c.json(await clinics.get((await desk(c)).clinicId)));
+  app.put('/api/clinic', async (c) => {
+    const { clinicId } = await desk(c);
+    await clinics.rename(clinicId, text(await readJson(c), 'name', 80));
+    return c.json(await clinics.get(clinicId));
+  });
+  app.post('/api/doctors', async (c) => {
+    const { clinicId } = await desk(c);
+    if (!(await clinics.addDoctor(clinicId, doctorOf(await readJson(c))))) throw fail(409, 'This clinic has as many doctors as one screen can show.');
+    return c.json(await clinics.get(clinicId));
+  });
+  app.put('/api/doctors/:id', async (c) => {
+    const { clinicId } = await desk(c);
+    if (!(await clinics.updateDoctor(clinicId, idParam(c, 'id'), doctorOf(await readJson(c))))) throw fail(404, 'Doctor not found.');
+    return c.json(await clinics.get(clinicId));
+  });
+  app.delete('/api/doctors/:id', async (c) => {
+    const { clinicId } = await desk(c);
+    if (!(await clinics.removeDoctor(clinicId, idParam(c, 'id')))) throw fail(409, 'A clinic needs at least one doctor.');
+    return c.json(await clinics.get(clinicId));
+  });
+  app.get('/api/stats/:queue', async (c) => {
+    const { clinicId } = await desk(c);
+    const queue = (await clinics.get(clinicId))!.queues.find((q) => q.id === c.req.param('queue'));
+    if (!queue) throw fail(404, 'Doctor not found.');
+    return c.json(await queueStats(db, log, queue.id, queue.averageMinutes));
   });
 
   // Queue sync
 
-  app.post<{ Body: { session: string; cursor: number; events: unknown[] } }>('/api/sync', {
-    schema: body({ session: { type: 'string', maxLength: 40 }, cursor: { type: 'integer', minimum: 0 }, events: { type: 'array', maxItems: 500 } }),
-  }, async (request, reply) => {
-    const device = await requireDesk(request);
+  app.post('/api/sync', async (c) => {
+    const device = await desk(c);
+    const input = await readJson(c);
     const now = Date.now();
-    const { session: name, cursor } = request.body;
-    const day = name.slice(device.clinicId.length + 1);
-    if (name !== sessionId(device.clinicId, day) || !isRecentDay(day, now)) throw fail(400, 'Unknown session.');
-    const events = request.body.events.map((e) => readEvent(e, device.id, now));
-    const session = await live.get(name);
-    if (!session) throw fail(404, 'Clinic not found.');
-    session.deskSeenAt = now;
-    const result = await live.write(session, events, cursor);
-    return { events: result.events, cursor: result.cursor, serverTime: Date.now(), history: session.history };
+    const name = text(input, 'session', 60);
+    const cursor = whole(input, 'cursor', 0, 10_000_000);
+    if (!Array.isArray(input.events) || input.events.length > 500) throw fail(400, 'Please check "events".');
+    const events = input.events.map((e) => readEvent(e, device.id, now));
+    const [queue, day] = name.split(':') as [string, string | undefined];
+    const clinic = (await clinics.get(device.clinicId))!;
+    // A desk that was offline may still hold events for a doctor who has been removed since. They belong in the log.
+    const owned = clinic.queues.some((q) => q.id === queue)
+      || (await db.query('SELECT 1 FROM queues WHERE id = $1 AND clinic_id = $2', [queue, device.clinicId])).length > 0;
+    if (!owned || !isRecentDay(day ?? '', now)) throw fail(400, 'Unknown session.');
+    const result = await live.write(name, events, cursor, true);
+    if (result.added > 0) background(alerts.run());
+    return c.json({ events: result.events, cursor: result.cursor, serverTime: Date.now(), history: result.session.history, clinic });
   });
 
   // Patients
 
-  app.get<{ Params: { token: string } }>('/api/t/:token', { schema: params({ token: id }) }, async (request) => {
-    const session = await sessionOfToken(request.params.token);
-    live.refresh(session);
-    return live.patient(session, request.params.token);
+  app.get('/api/t/:token', async (c) => { const token = idParam(c, 'token'); return c.json(live.patient(await tokenSession(token), token)); });
+  app.post('/api/t/:token/action', async (c) => {
+    const token = idParam(c, 'token');
+    const type = oneOf(await readJson(c), 'action', ['arrive', 'leave'] as const);
+    const session = await tokenSession(token);
+    if (session.day !== clinicDay(Date.now())) throw fail(409, 'This token is from another day.');
+    return c.json(live.patient(await live.act(session.id, { type, token }), token));
   });
-  app.post<{ Params: { token: string }; Body: { action: 'arrive' | 'leave' } }>('/api/t/:token/action',
-    { schema: { ...params({ token: id }), ...body({ action: { enum: ['arrive', 'leave'] } }) } }, async (request) => {
-      const session = await sessionOfToken(request.params.token);
-      if (session.day !== clinicDay(Date.now())) throw fail(409, 'This token is from another day.');
-      await live.act(session, { type: request.body.action, token: request.params.token });
-      return live.patient(session, request.params.token);
-    });
-  app.post<{ Params: { token: string }; Body: { subscription: { endpoint: string; keys: { p256dh: string; auth: string } }; travelMinutes: number; lang: 'hi' | 'en' } }>('/api/t/:token/alerts', {
-    schema: {
-      ...params({ token: id }),
-      ...body({
-        subscription: {
-          type: 'object', required: ['endpoint', 'keys'],
-          properties: {
-            endpoint: { type: 'string', maxLength: 1_000 },
-            keys: { type: 'object', additionalProperties: false, required: ['p256dh', 'auth'], properties: { p256dh: text(200), auth: text(100) } },
-          },
-        },
-        travelMinutes: { type: 'integer', minimum: 0, maximum: 240 }, lang: { enum: ['hi', 'en'] },
-      }),
-    },
-  }, async (request) => {
-    const { subscription, travelMinutes, lang } = request.body;
-    if (!isPushService(subscription.endpoint)) throw fail(400, 'Unsupported push service.');
-    const session = await sessionOfToken(request.params.token);
-    await alerts.subscribe(request.params.token, session.id, { endpoint: subscription.endpoint, keys: subscription.keys }, travelMinutes, lang);
-    void alerts.run().catch(report);
-    return { ok: true };
+  app.post('/api/t/:token/alerts', async (c) => {
+    const token = idParam(c, 'token');
+    const input = await readJson(c);
+    const travelMinutes = whole(input, 'travelMinutes', 0, 240);
+    const lang = oneOf(input, 'lang', ['hi', 'en'] as const);
+    const subscription = (input.subscription ?? {}) as Input;
+    const keys = (subscription.keys ?? {}) as Input;
+    const endpoint = text(subscription, 'endpoint', 1_000);
+    if (!isPushService(endpoint)) throw fail(400, 'Unsupported push service.');
+    const session = await tokenSession(token);
+    await alerts.subscribe(token, session.id, { endpoint, keys: { p256dh: text(keys, 'p256dh', 200), auth: text(keys, 'auth', 100) } }, travelMinutes, lang);
+    background(alerts.run());
+    return c.json({ ok: true });
   });
-  app.get('/api/push-key', async () => ({ key: push.publicKey }));
+  // An iPhone sends alerts only to pages on its Home Screen, and opens them at start_url. That must be this token.
+  app.get('/api/t/:token/manifest.webmanifest', (c) => {
+    const token = idParam(c, 'token');
+    return c.body(JSON.stringify({
+      name: 'Turnwise token', short_name: 'My token', start_url: `/t/${token}`, scope: '/', display: 'standalone', background_color: '#0a0c0b', theme_color: '#0a0c0b',
+      icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }],
+    }), 200, { 'Content-Type': 'application/manifest+json' });
+  });
+  app.get('/api/push-key', (c) => c.json({ key: push.publicKey }));
 
   // Live updates over server-sent events: one-way, plain HTTP, and the browser reconnects by itself.
 
-  const stream = (request: FastifyRequest, reply: FastifyReply, session: LiveSession, audience: Parameters<Live['listen']>[1]['audience']): void => {
-    reply.hijack();
-    reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no', 'Referrer-Policy': 'no-referrer' });
-    const stop = live.listen(session, {
-      audience,
-      send: (data) => {
-        // A phone that stopped reading would otherwise fill the server's memory.
-        if (reply.raw.writableLength > MAX_BUFFERED) reply.raw.destroy();
-        else reply.raw.write(`data: ${data}\n\n`);
+  const stream = (listener: Omit<Listener, 'send'>): Response => {
+    const encoder = new TextEncoder();
+    let close = (): void => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let open = true;
+        let stop = (): void => {};
+        const timer = options.streamSeconds ? setTimeout(() => close(), options.streamSeconds * 1_000) : undefined;
+        close = () => {
+          if (!open) return;
+          open = false;
+          clearTimeout(timer);
+          stop();
+          try { controller.close(); } catch { /* the reader has already gone */ }
+        };
+        controller.enqueue(encoder.encode('retry: 1000\n\n'));
+        stop = live.listen({
+          ...listener,
+          send: (data) => {
+            if (!open) return;
+            if ((controller.desiredSize ?? 0) < -MAX_WAITING_MESSAGES) return close();
+            controller.enqueue(encoder.encode(`data: ${data}\n\n`));
+          },
+        });
       },
+      cancel: () => close(),
     });
-    reply.raw.on('close', stop);
-    reply.raw.on('error', stop);
-    request.raw.socket.setNoDelay(true);
+    return new Response(body, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' } });
   };
-  app.get<{ Params: { token: string } }>('/api/t/:token/live', { schema: params({ token: id }) }, async (request, reply) =>
-    stream(request, reply, await sessionOfToken(request.params.token), { kind: 'patient', token: request.params.token }));
-  app.get('/api/live', async (request, reply) => {
-    const device = await requireDesk(request);
-    stream(request, reply, (await live.get(sessionId(device.clinicId, clinicDay(Date.now()))))!, { kind: 'desk' });
+  app.get('/api/t/:token/live', async (c) => {
+    const token = idParam(c, 'token');
+    const { id } = await tokenSession(token);
+    return stream({ sessions: [id], render: () => { const s = live.peek(id); return s ? JSON.stringify(live.patient(s, token)) : null; } });
   });
-  app.get<{ Params: { clinic: string } }>('/api/board/:clinic/live', { schema: params({ clinic: id }) }, async (request, reply) => {
-    const session = await live.get(sessionId(request.params.clinic, clinicDay(Date.now())));
-    if (!session) throw fail(404, 'Clinic not found.');
-    stream(request, reply, session, { kind: 'board' });
+  app.get('/api/live', async (c) => {
+    const { clinicId } = await desk(c);
+    // Desks only learn that something changed, and then sync. There is one path for their data.
+    return stream({ sessions: (await live.boardSessions(clinicId))!, render: () => '{"changed":true}' });
   });
-
-  if (options.webRoot) {
-    await app.register(staticFiles, {
-      root: options.webRoot, wildcard: true,
-      setHeaders: (reply, path) => { reply.header('Cache-Control', path.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache'); },
-    });
-    app.setNotFoundHandler((request, reply) => {
-      // Every page address is handled in the browser. A missing file, with an extension, stays a 404.
-      const [path] = request.url.split('?') as [string];
-      if (request.method === 'GET' && !path.startsWith('/api/') && !/\.\w+$/.test(path)) return reply.sendFile('index.html');
-      return reply.code(404).send({ message: 'Not found.' });
-    });
-  }
-
-  app.setErrorHandler((error: Error & { statusCode?: number }, _request, reply) => {
-    const status = error.statusCode ?? 500;
-    if (status >= 500) report(error);
-    return reply.code(status).send({ message: status >= 500 ? 'Something went wrong on our side.' : error.message });
+  const boardIds = async (c: Context): Promise<string[]> => {
+    const ids = await live.boardSessions(idParam(c, 'clinic'));
+    if (!ids) throw fail(404, 'Clinic not found.');
+    return ids;
+  };
+  app.get('/api/board/:clinic', async (c) => c.json(live.board(await boardIds(c))));
+  app.get('/api/board/:clinic/live', async (c) => {
+    const sessions = await boardIds(c);
+    return stream({ sessions, render: () => JSON.stringify(live.board(sessions)) });
   });
 
-  const timer = setInterval(() => void live.tick().then(() => alerts.run()).catch(report), options.tickMs ?? 15_000);
-  app.addHook('onClose', async () => { clearInterval(timer); live.stop(); });
-  return app;
+  // Called every minute by the database's scheduler where no server is always awake.
+  const tick = async (): Promise<void> => { await alerts.run(); await limits.clean(); live.forgetIdle(); };
+  app.post('/api/tick', async (c) => {
+    const [row] = await db.query<{ value: string }>(`SELECT value #>> '{}' AS value FROM settings WHERE key = 'tick'`);
+    if (!row || !sameSecret(c.req.header('x-tick-secret') ?? '', row.value)) throw fail(403, 'Not allowed.');
+    await tick();
+    return c.json({ ok: true });
+  });
+
+  app.all('/api/*', () => { throw fail(404, 'Not found.'); });
+  app.onError((error, c) => {
+    if (error instanceof HTTPException) return c.json({ message: error.message }, error.status);
+    console.error('request failed', c.req.method, maskLinks(c.req.path), error);
+    return c.json({ message: 'Something went wrong on our side.' }, 500);
+  });
+
+  return { hono: app, fetch: app.fetch, request: app.request, tick, stop: () => live.stop() };
 }
 
 function readEvent(value: unknown, device: string, now: number): QueueEvent {
   const e = value as Partial<QueueEvent> | null;
-  const eventBody = parseBody(e?.body);
-  const ok = e && eventBody && typeof e.id === 'string' && /^[\w-]{6,64}$/.test(e.id) && e.device === device
+  const body = parseBody(e?.body);
+  const ok = e && body && typeof e.id === 'string' && /^[\w-]{6,64}$/.test(e.id) && e.device === device
     && typeof e.hlc === 'string' && HLC_PATTERN.test(e.hlc) && e.hlc.endsWith(`.${device}`) && Number(e.hlc.slice(0, 15)) < now + DAY_MS
-    && typeof e.at === 'number' && Number.isFinite(e.at);
-  if (!ok) throw Object.assign(new Error('Invalid event.'), { statusCode: 400 });
+    && typeof e.at === 'number' && Number.isFinite(e.at) && e.at > 0;
+  if (!ok) throw fail(400, 'Invalid event.');
   // A desk with a fast clock must not report a consultation that ends in the future.
-  return { id: e.id!, device, hlc: e.hlc!, at: Math.min(Math.round(e.at!), now), body: eventBody };
+  return { id: e.id!, device, hlc: e.hlc!, at: Math.min(Math.round(e.at!), now), body };
 }
 
 /** A desk may come back after days offline, but it cannot write to any date it likes. */
@@ -253,5 +294,10 @@ export function isPushService(endpoint: string): boolean {
   }
 }
 
+function sameSecret(given: string, real: string): boolean {
+  const a = new TextEncoder().encode(given), b = new TextEncoder().encode(real);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 /** Patient links are secrets and do not belong in log files. */
-const maskLinks = (url: string): string => url.replace(/(\/t\/)[\w-]+/, '$1***');
+const maskLinks = (path: string): string => path.replace(/(\/t\/)[\w-]+/, '$1***');

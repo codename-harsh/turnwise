@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
-import type { ClinicInfo, Desk } from '@turnwise/core';
+import type { ClinicInfo, Desk, QueueInfo } from '@turnwise/core';
 import { api, type DeskIdentity } from '../lib/api.ts';
 import { useLang } from '../lib/i18n.ts';
 import { clock } from '../lib/ui.tsx';
@@ -10,14 +10,17 @@ interface Stats {
   medianClinicWaitMinutes: number | null; clinicWaitSamples: number; first: Accuracy; near: Accuracy;
 }
 interface DeviceRow { id: string; lane: string; name: string }
+interface Props { desk: Desk; queue: QueueInfo; identity: DeskIdentity; onClinic: (clinic: ClinicInfo) => void; onForget: () => void }
 
-export function Settings({ desk, identity, onChange }: { desk: Desk; identity: DeskIdentity; onChange: (i: DeskIdentity) => void }) {
+export function Settings({ desk, queue, identity, onClinic, onForget }: Props) {
   const { t } = useLang();
   const { clinic, device } = identity;
   const { state } = useSyncExternalStore(desk.subscribe, desk.getSnapshot);
   const [stats, setStats] = useState<Stats | null>(null);
   const [devices, setDevices] = useState<DeviceRow[]>([]);
   const [code, setCode] = useState<{ code: string; expiresAt: number } | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [message, setMessage] = useState('');
 
   const attempt = useCallback(async (work: () => Promise<void>) => {
@@ -25,16 +28,14 @@ export function Settings({ desk, identity, onChange }: { desk: Desk; identity: D
     try { await work(); } catch (e) { setMessage(navigator.onLine ? (e as Error).message : 'This page needs internet. The queue itself keeps working.'); }
   }, []);
   const loadDevices = useCallback(async () => setDevices(await api<DeviceRow[]>('/devices')), []);
-  useEffect(() => { void attempt(async () => { setStats(await api<Stats>('/stats')); await loadDevices(); }); }, [attempt, loadDevices]);
+  useEffect(() => { void attempt(loadDevices); }, [attempt, loadDevices]);
+  useEffect(() => { setStats(null); void attempt(async () => setStats(await api<Stats>(`/stats/${queue.id}`))); }, [attempt, queue.id]);
 
-  const save = (event: FormEvent<HTMLFormElement>) => {
+  const doctorFrom = (form: FormData) => ({ doctor: String(form.get('doctor')).trim(), averageMinutes: Number(form.get('minutes')) });
+  const submit = (work: (form: FormData) => Promise<ClinicInfo>, done: string) => (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    void attempt(async () => {
-      const updated = await api<ClinicInfo>('/clinic', { method: 'PUT', body: { name: String(form.get('name')).trim(), doctor: String(form.get('doctor')).trim(), averageMinutes: Number(form.get('minutes')) } });
-      onChange({ ...identity, clinic: updated });
-      setMessage('Saved.');
-    });
+    void attempt(async () => { onClinic(await work(form)); setAdding(false); setMessage(done); });
   };
 
   return (
@@ -43,13 +44,29 @@ export function Settings({ desk, identity, onChange }: { desk: Desk; identity: D
 
       <section>
         <h2>Waiting room screen</h2>
-        <p>Open this on a TV or an old tablet. It shows the current number and says it aloud.</p>
+        <p>Open this on a TV or an old tablet. It shows every doctor's current number and says it aloud.</p>
         <a className="button" href={`/tv/${clinic.id}`} target="_blank" rel="noreferrer">Open the screen</a>
       </section>
 
       <section>
         <h2>How good are the predictions?</h2>
+        <p>For {queue.doctor}.</p>
         {stats && <StatsView stats={stats} />}
+      </section>
+
+      <section>
+        <h2>Doctors</h2>
+        <p>Each doctor has a separate line. Patients see only their own.</p>
+        <form key={queue.id} onSubmit={submit((form) => api(`/doctors/${queue.id}`, { method: 'PUT', body: doctorFrom(form) }), 'Saved.')}>
+          <DoctorFields queue={queue} />
+          <div className="pair">
+            <button>Save</button>
+            {clinic.queues.length > 1 && <button type="button" onClick={() => void attempt(async () => onClinic(await api(`/doctors/${queue.id}`, { method: 'DELETE' })))}>Remove</button>}
+          </div>
+        </form>
+        {adding
+          ? <form onSubmit={submit((form) => api('/doctors', { body: doctorFrom(form) }), 'Doctor added.')}><DoctorFields /><button className="primary">Add this doctor</button></form>
+          : <button onClick={() => setAdding(true)}>Add another doctor</button>}
       </section>
 
       <section>
@@ -69,21 +86,41 @@ export function Settings({ desk, identity, onChange }: { desk: Desk; identity: D
       </section>
 
       <section>
-        <h2>Clinic</h2>
-        <form onSubmit={save}>
-          <label>Clinic name<input name="name" defaultValue={clinic.name} required maxLength={80} /></label>
-          <label>Doctor<input name="doctor" defaultValue={clinic.doctor} required maxLength={80} /></label>
-          <label>Usual minutes per patient<input name="minutes" type="number" min={1} max={120} defaultValue={clinic.averageMinutes} required /></label>
+        <h2>Clinic name</h2>
+        <form onSubmit={submit((form) => api('/clinic', { method: 'PUT', body: { name: String(form.get('name')).trim() } }), 'Saved.')}>
+          <label>Name<input name="name" defaultValue={clinic.name} required maxLength={80} /></label>
           <button>Save</button>
         </form>
       </section>
 
       <section>
         <h2>End of the day</h2>
-        <p>Patients still waiting will see that the clinic has closed. A new day starts by itself at 4 AM.</p>
+        <p>Patients still waiting for {queue.doctor} will see that the clinic has closed. A new day starts by itself at 4 AM.</p>
         <button onClick={() => void desk.act({ type: state.closed ? 'reopen' : 'close' })}>{state.closed ? t('reopen') : t('closeDay')}</button>
       </section>
+
+      <section>
+        <h2>Disconnect this phone</h2>
+        {leaving ? (
+          <>
+            <p>You will need a code from another desk, or the recovery key, to come back.</p>
+            <div className="pair">
+              <button onClick={() => void attempt(async () => { await api('/sign-out', { method: 'POST' }); onForget(); })}>Yes, disconnect</button>
+              <button onClick={() => setLeaving(false)}>Stay</button>
+            </div>
+          </>
+        ) : <button onClick={() => setLeaving(true)}>Disconnect</button>}
+      </section>
     </div>
+  );
+}
+
+function DoctorFields({ queue }: { queue?: QueueInfo }) {
+  return (
+    <>
+      <label>Doctor<input name="doctor" defaultValue={queue?.doctor} required maxLength={80} /></label>
+      <label>Usual minutes per patient<input name="minutes" type="number" inputMode="numeric" min={1} max={120} defaultValue={queue?.averageMinutes ?? 6} required /></label>
+    </>
   );
 }
 
@@ -101,7 +138,7 @@ function StatsView({ stats }: { stats: Stats }) {
     ['Called inside the promised range', percent(near.insideRangePercent)],
     ['Called before the range (should stay near 10%)', percent(near.calledTooEarlyPercent)],
   ];
-  return <><p>Measured from the last {stats.days} {stats.days === 1 ? 'day' : 'days'} of this clinic. The number in brackets is how many patients each result is based on.</p><dl>{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></>;
+  return <><p>Measured from the last {stats.days} {stats.days === 1 ? 'day' : 'days'}. The number in brackets is how many patients each result is based on.</p><dl>{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></>;
 }
 const minutes = (n: number | null): string => (n === null ? 'No data' : `${n} min`);
 const percent = (n: number | null): string => (n === null ? 'No data' : `${Math.round(n)}%`);

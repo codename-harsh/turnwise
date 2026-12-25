@@ -1,11 +1,11 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { predict, type ClinicInfo, type Desk, type Token } from '@turnwise/core';
+import { predict, type Desk, type Token } from '@turnwise/core';
 import { useLang, type Translate } from '../lib/i18n.ts';
 import { clock, Qr, Sheet, useNow } from '../lib/ui.tsx';
 
 interface Props {
   desk: Desk;
-  clinic: ClinicInfo;
+  clinic: { name: string; averageMinutes: number };
   patientLink: (token: string) => string;
   /** The demo shows two desks side by side and needs less on each. */
   compact?: boolean;
@@ -126,7 +126,7 @@ export function Panel({ desk, clinic, patientLink, compact = false }: Props) {
   );
 }
 
-function ShareSheet({ token, clinic, link, t, onClose }: { token: Token; clinic: ClinicInfo; link: string; t: Translate; onClose: () => void }) {
+function ShareSheet({ token, clinic, link, t, onClose }: { token: Token; clinic: Props['clinic']; link: string; t: Translate; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   const message = t('waText', { c: clinic.name, n: token.label, u: link });
   return (

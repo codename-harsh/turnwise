@@ -1,6 +1,6 @@
 import {
-  boardView, buildQueue, HybridClock, newId, patientView, predict,
-  type BoardView, type ClinicInfo, type EventBody, type PatientView, type Prediction, type QueueEvent, type QueueState,
+  buildQueue, clinicDay, HybridClock, newId, patientView, predict, queueBoard, sessionId,
+  type BoardView, type EventBody, type PatientView, type Prediction, type QueueEvent, type QueueState,
 } from '@turnwise/core';
 import type { Clinics } from './clinics.ts';
 import type { Db } from './db.ts';
@@ -9,150 +9,182 @@ import type { EventLog } from './log.ts';
 export interface LiveSession {
   id: string;
   day: string;
-  clinic: ClinicInfo;
+  clinicId: string;
+  clinic: { name: string; doctor: string };
+  averageMinutes: number;
   history: number[];
-  events: QueueEvent[];
+  events: Map<string, QueueEvent>;
+  /** Position in the log up to which `events` is complete. */
+  seq: number;
   state: QueueState;
   predictions: Map<string, Prediction>;
   deskSeenAt: number | null;
   usedAt: number;
 }
 
-type Audience = { kind: 'desk' } | { kind: 'board' } | { kind: 'patient'; token: string };
-interface Listener { audience: Audience; send: (data: string) => void }
+interface Head { doctor: string; average_minutes: number; clinic_id: string; name: string; last_seq: number | null; desk_seen_at: Date | string | null }
+export interface Listener { sessions: string[]; render: () => string | null; send: (data: string) => void }
 
-const COALESCE_MS = 80;
+const COALESCE_MS = 60;
 const IDLE_MS = 15 * 60_000;
 const NEAR = 5;
 
-/** Keeps today's queues in memory and tells every open screen when one changes. */
+/**
+ * Today's queues, and everyone who is watching them.
+ *
+ * The database is the truth. This class only remembers what it has already read, and before
+ * every use it asks for anything newer. So any number of servers can run side by side.
+ */
 export class Live {
-  private readonly sessions = new Map<string, Promise<LiveSession | null>>();
-  private readonly listeners = new Map<string, Set<Listener>>();
-  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly cache = new Map<string, LiveSession>();
+  private readonly watchers = new Map<string, Set<Listener>>();
+  private readonly pending = new Set<string>();
   private readonly clock = new HybridClock('server');
-  onChange: () => void = () => {};
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private beats = 0;
+  private stopped = false;
 
-  constructor(private readonly db: Db, private readonly log: EventLog, private readonly clinics: Clinics) {}
+  /** `pollMs` is how fast a change made through another server is noticed. */
+  constructor(private readonly db: Db, private readonly log: EventLog, private readonly clinics: Clinics, private readonly pollMs: number, private readonly beatMs: number) {}
 
-  get(id: string): Promise<LiveSession | null> {
-    let loading = this.sessions.get(id);
-    if (!loading) {
-      loading = this.load(id);
-      this.sessions.set(id, loading);
-      loading.catch(() => this.sessions.delete(id));
+  async get(id: string): Promise<LiveSession | null> {
+    const [queue, day] = id.split(':') as [string, string];
+    const [head] = await this.db.query<Head>(
+      `SELECT q.doctor, q.average_minutes, q.clinic_id, c.name, s.last_seq, s.desk_seen_at
+       FROM queues q JOIN clinics c ON c.id = q.clinic_id LEFT JOIN sessions s ON s.id = $1 WHERE q.id = $2`, [id, queue]);
+    if (!head) return null;
+    let session = this.cache.get(id);
+    if (!session) {
+      const history = await this.log.history(queue, day);
+      session = this.cache.get(id) ?? {
+        id, day, clinicId: head.clinic_id, clinic: { name: head.name, doctor: head.doctor }, averageMinutes: head.average_minutes,
+        history, events: new Map(), seq: 0, state: buildQueue([]), predictions: new Map(), deskSeenAt: null, usedAt: 0,
+      };
+      this.cache.set(id, session);
     }
-    return loading;
-  }
-
-  private async load(id: string): Promise<LiveSession | null> {
-    const [clinicId, day] = id.split(':') as [string, string];
-    const clinic = await this.clinics.get(clinicId);
-    if (!clinic) return null;
-    const [events, history] = await Promise.all([this.log.read(id), this.log.history(clinicId, day)]);
-    const session: LiveSession = {
-      id, day, clinic, history, events, state: buildQueue(events), predictions: new Map(), deskSeenAt: null, usedAt: Date.now(),
-    };
-    for (const e of events) this.clock.observe(e.hlc);
+    session.clinic = { name: head.name, doctor: head.doctor };
+    session.averageMinutes = head.average_minutes;
+    session.deskSeenAt = head.desk_seen_at === null ? null : new Date(head.desk_seen_at).getTime();
+    session.usedAt = Date.now();
+    if ((head.last_seq ?? 0) > session.seq) {
+      const newer = await this.log.after(id, session.seq);
+      for (const e of newer.events) { session.events.set(e.id, e); this.clock.observe(e.hlc); }
+      session.seq = Math.max(session.seq, newer.seq);
+      session.state = buildQueue(session.events.values());
+    }
     this.refresh(session);
     return session;
   }
 
-  refresh(session: LiveSession, now = Date.now()): void {
-    session.predictions = predict(session.state, { now, history: session.history, averageMinutes: session.clinic.averageMinutes });
+  private refresh(session: LiveSession): void {
+    session.predictions = predict(session.state, { now: Date.now(), history: session.history, averageMinutes: session.averageMinutes });
   }
 
   /** Everything that changes a queue goes through here, whether it came from a desk or a patient. */
-  async write(session: LiveSession, incoming: QueueEvent[], cursor: number) {
-    const result = await this.log.sync(session.id, session.clinic.id, session.day, incoming, cursor);
-    session.usedAt = Date.now();
-    if (result.added.length > 0) {
-      const have = new Set(session.events.map((e) => e.id));
-      for (const e of result.added) {
-        this.clock.observe(e.hlc);
-        if (!have.has(e.id)) session.events.push(e);
-      }
-      session.state = buildQueue(session.events);
-      this.refresh(session);
+  async write(id: string, incoming: QueueEvent[], cursor: number, fromDesk: boolean) {
+    const result = await this.log.sync(id, incoming, cursor, fromDesk);
+    const session = (await this.get(id))!;
+    if (result.added > 0) {
       await this.remember(session);
-      this.changed(session);
+      this.changed(id);
     }
-    return result;
+    return { ...result, session };
   }
 
   /** An event made by the server for a patient, such as "I have arrived". */
-  async act(session: LiveSession, body: EventBody): Promise<void> {
+  async act(id: string, body: EventBody): Promise<LiveSession> {
     const at = Date.now();
-    await this.write(session, [{ id: newId(16), device: 'server', hlc: this.clock.tick(at), at, body }], 0);
+    return (await this.write(id, [{ id: newId(16), device: 'server', hlc: this.clock.tick(at), at, body }], 0, false)).session;
   }
 
   /** Saves the first promise made to each token, and the first one made when it was near. */
   private async remember(session: LiveSession): Promise<void> {
     if (session.predictions.size === 0) return;
-    const now = Date.now();
     const rows = [...session.predictions].flatMap(([token, p]) =>
       (p.ahead <= NEAR ? ['first', 'near'] : ['first']).map((kind) => ({ token, kind, ahead: p.ahead, early: Math.round(p.early), likely: Math.round(p.likely), late: Math.round(p.late) })));
     await this.db.query(
       `INSERT INTO predictions (token_id, session_id, kind, made_at, ahead, early, likely, late)
        SELECT r.token, $1, r.kind, $2, r.ahead, r.early, r.likely, r.late
        FROM jsonb_to_recordset($3::jsonb) AS r(token text, kind text, ahead int, early bigint, likely bigint, late bigint)
-       ON CONFLICT DO NOTHING`, [session.id, now, JSON.stringify(rows)]);
+       ON CONFLICT DO NOTHING`, [session.id, Date.now(), JSON.stringify(rows)]);
   }
 
-  patient(session: LiveSession, token: string, now = Date.now()): PatientView | null {
-    return patientView(session.state, session.predictions, token, session.clinic, session.deskSeenAt, now);
+  patient(session: LiveSession, token: string): PatientView | null {
+    return patientView(session.state, session.predictions, token, session.clinic, session.deskSeenAt, Date.now());
   }
 
-  board(session: LiveSession, now = Date.now()): BoardView {
-    return boardView(session.state, session.clinic, now);
+  async boardSessions(clinicId: string): Promise<string[] | null> {
+    const clinic = await this.clinics.get(clinicId);
+    if (!clinic) return null;
+    const ids = clinic.queues.map((q) => sessionId(q.id, clinicDay(Date.now())));
+    await Promise.all(ids.map((id) => this.get(id)));
+    return ids;
   }
 
-  listen(session: LiveSession, listener: Listener): () => void {
-    const group = this.listeners.get(session.id) ?? new Set();
-    this.listeners.set(session.id, group);
-    group.add(listener);
-    listener.send(this.render(session, listener.audience));
+  board(ids: string[]): BoardView {
+    const sessions = ids.flatMap((id) => this.cache.get(id) ?? []);
+    return { clinic: sessions[0]?.clinic.name ?? '', queues: sessions.map((s) => queueBoard(s.state, s.clinic.doctor)), serverTime: Date.now() };
+  }
+
+  peek = (id: string): LiveSession | undefined => this.cache.get(id);
+
+  listen(listener: Listener): () => void {
+    for (const id of listener.sessions) this.watchers.set(id, (this.watchers.get(id) ?? new Set()).add(listener));
+    const now = listener.render();
+    if (now) listener.send(now);
+    this.schedule();
     return () => {
-      group.delete(listener);
-      if (group.size === 0) this.listeners.delete(session.id);
+      for (const id of listener.sessions) {
+        const group = this.watchers.get(id);
+        group?.delete(listener);
+        if (group?.size === 0) this.watchers.delete(id);
+      }
     };
   }
 
   /** Several presses within a moment become one update. */
-  private changed(session: LiveSession): void {
-    this.onChange();
-    if (this.timers.has(session.id)) return;
-    this.timers.set(session.id, setTimeout(() => {
-      this.timers.delete(session.id);
-      this.broadcast(session);
-    }, COALESCE_MS));
+  private changed(id: string): void {
+    if (this.pending.size === 0) setTimeout(() => { const ids = [...this.pending]; this.pending.clear(); this.broadcast(ids); }, COALESCE_MS);
+    this.pending.add(id);
   }
 
-  private broadcast(session: LiveSession): void {
-    let board: string | undefined;
-    for (const { audience, send } of this.listeners.get(session.id) ?? []) {
-      send(audience.kind === 'board' ? (board ??= this.render(session, audience)) : this.render(session, audience));
+  private broadcast(ids: string[]): void {
+    const audience = new Set(ids.flatMap((id) => [...(this.watchers.get(id) ?? [])]));
+    for (const { render, send } of audience) {
+      const data = render();
+      if (data) send(data);
     }
   }
 
-  private render(session: LiveSession, audience: Audience): string {
-    if (audience.kind === 'desk') return JSON.stringify({ changed: true });
-    return JSON.stringify(audience.kind === 'board' ? this.board(session) : this.patient(session, audience.token));
+  private schedule(): void {
+    if (this.timer || this.stopped || this.watchers.size === 0) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.poll().catch((error) => console.error('could not check for changes', (error as Error).message)).finally(() => this.schedule());
+    }, this.pollMs);
   }
 
-  /** Times drift even when nobody presses anything, for example during a long consultation. */
-  async tick(): Promise<void> {
-    const now = Date.now();
-    for (const [id, loading] of this.sessions) {
-      const session = await loading.catch(() => null);
-      if (this.listeners.has(id) && session) {
-        this.refresh(session, now);
-        this.broadcast(session);
-      } else if (!session || now - session.usedAt > IDLE_MS) this.sessions.delete(id);
+  private async poll(): Promise<void> {
+    const ids = [...this.watchers.keys()];
+    // Times drift even when nobody presses anything, so now and then everyone gets a fresh view.
+    if (++this.beats * this.pollMs >= this.beatMs) {
+      this.beats = 0;
+      await Promise.all(ids.map((id) => this.get(id)));
+      return this.broadcast(ids);
     }
+    const heads = await this.db.query<{ id: string; last_seq: number }>('SELECT id, last_seq FROM sessions WHERE id = ANY($1::text[])', [ids]);
+    const behind = heads.filter((h) => h.last_seq > (this.cache.get(h.id)?.seq ?? 0)).map((h) => h.id);
+    if (behind.length === 0) return;
+    await Promise.all(behind.map((id) => this.get(id)));
+    this.broadcast(behind);
+  }
+
+  forgetIdle(): void {
+    for (const [id, s] of this.cache) if (!this.watchers.has(id) && Date.now() - s.usedAt > IDLE_MS) this.cache.delete(id);
   }
 
   stop(): void {
-    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.stopped = true;
+    clearTimeout(this.timer);
   }
 }

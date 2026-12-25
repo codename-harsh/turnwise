@@ -1,0 +1,9 @@
+{
+  "imports": {
+    "@turnwise/core": "../../../packages/core/src/index.ts",
+    "hono": "npm:hono@5.0.5",
+    "hono/": "npm:/hono@5.0.5/",
+    "pg": "npm:pg@8.23.1",
+    "web-push": "npm:web-push@4.0.0"
+  }
+}

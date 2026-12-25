@@ -9,7 +9,7 @@ export interface Accuracy {
   samples: number;
   /** Average distance between the promised and the real time, in minutes. */
   errorMinutes: number | null;
-  /** The same for "patients ahead x the clinic's own average", which is what a desk would guess. */
+  /** The same for "patients ahead x the usual minutes", which is what a desk would guess. */
   simpleGuessErrorMinutes: number | null;
   insideRangePercent: number | null;
   calledTooEarlyPercent: number | null;
@@ -27,14 +27,14 @@ export interface Stats {
 }
 
 /** Compares what was promised with what happened. With no data it returns null, never a guess. */
-export async function clinicStats(db: Db, log: EventLog, clinicId: string, averageMinutes: number): Promise<Stats> {
-  const sessions = await db.query<{ id: string }>('SELECT id FROM sessions WHERE clinic_id = $1 AND last_seq > 0 ORDER BY day DESC LIMIT $2', [clinicId, DAYS]);
+export async function queueStats(db: Db, log: EventLog, queueId: string, averageMinutes: number): Promise<Stats> {
+  const sessions = await db.query<{ id: string }>('SELECT id FROM sessions WHERE queue_id = $1 AND last_seq > 0 ORDER BY day DESC LIMIT $2', [queueId, DAYS]);
   const calledAt = new Map<string, number>();
   const consults: number[] = [];
   const waits: number[] = [];
   let noShows = 0;
   for (const { id } of sessions) {
-    const state = buildQueue(await log.read(id));
+    const state = buildQueue((await log.after(id, 0)).events);
     consults.push(...state.consults);
     noShows += state.noShows;
     for (const t of state.tokens.values()) {

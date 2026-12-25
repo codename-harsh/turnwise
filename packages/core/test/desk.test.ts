@@ -25,8 +25,8 @@ describe('desk sync', () => {
   it('two offline desks agree after they reconnect', async () => {
     const server = hub();
     const [ca, cb] = [server.connect(), server.connect()];
-    const a = new Desk({ id: 'desk-a', lane: 'A', clinicId: 'c' }, new MemoryStorage(), ca.transport);
-    const b = new Desk({ id: 'desk-b', lane: 'B', clinicId: 'c' }, new MemoryStorage(), cb.transport);
+    const a = new Desk({ id: 'desk-a', lane: 'A', queueId: 'q' }, new MemoryStorage(), ca.transport);
+    const b = new Desk({ id: 'desk-b', lane: 'B', queueId: 'q' }, new MemoryStorage(), cb.transport);
     for (let i = 0; i < 4; i++) await a.issue();
     await a.next();
     await a.sync(); await b.sync();
@@ -50,7 +50,7 @@ describe('desk sync', () => {
   it('a lost reply does not duplicate anything', async () => {
     const server = hub();
     const c = server.connect();
-    const d = new Desk({ id: 'desk-a', lane: 'A', clinicId: 'c' }, new MemoryStorage(), c.transport);
+    const d = new Desk({ id: 'desk-a', lane: 'A', queueId: 'q' }, new MemoryStorage(), c.transport);
     c.link.loseReply = true;
     await d.issue();
     await d.sync(); await d.sync();
@@ -62,7 +62,7 @@ describe('desk sync', () => {
   it('two tabs of one desk never hand out the same number', async () => {
     const storage = new MemoryStorage();
     const c = hub().connect();
-    const tabs = [1, 2].map(() => new Desk({ id: 'desk-a', lane: 'A', clinicId: 'c' }, storage, c.transport));
+    const tabs = [1, 2].map(() => new Desk({ id: 'desk-a', lane: 'A', queueId: 'q' }, storage, c.transport));
     const issued = await Promise.all([...Array(20)].map((_, i) => tabs[i % 2]!.issue()));
     expect(new Set(issued.map((e) => (e!.body as { n: number }).n)).size).toBe(20);
     tabs.forEach((t) => t.stop());

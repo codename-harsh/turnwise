@@ -26,7 +26,7 @@ const en = {
   scan: 'Ask the patient to scan this', whatsapp: 'Send on WhatsApp', copy: 'Copy link', copied: 'Copied', closeSheet: 'Done',
   waText: 'Your token at {c} is {n}. Wait at home, this link tells you when to leave: {u}',
   howLong: 'How long will the doctor be away?', closeDay: 'Close for today', reopen: 'Open again', dayClosed: 'Closed for today', emptyQueue: 'Press New token when the first patient comes.',
-  desk: 'Desk', setup: 'Setup',
+  desk: 'Desk', setup: 'Setup', doctors: 'Doctors',
 };
 export type Key = keyof typeof en;
 
@@ -52,7 +52,7 @@ const hi: Record<Key, string> = {
   scan: 'मरीज़ से यह स्कैन करवाएँ', whatsapp: 'WhatsApp पर भेजें', copy: 'लिंक कॉपी करें', copied: 'कॉपी हो गया', closeSheet: 'ठीक है',
   waText: '{c} में आपका टोकन {n} है। घर पर रहिए, यह लिंक बताएगा कब निकलना है: {u}',
   howLong: 'डॉक्टर कितनी देर बाहर रहेंगे?', closeDay: 'आज के लिए बंद करें', reopen: 'फिर खोलें', dayClosed: 'आज के लिए बंद', emptyQueue: 'पहला मरीज़ आने पर नया टोकन दबाएँ।',
-  desk: 'डेस्क', setup: 'सेटिंग',
+  desk: 'डेस्क', setup: 'सेटिंग', doctors: 'डॉक्टर',
 };
 
 export type Translate = (key: Key, values?: Record<string, string | number>) => string;

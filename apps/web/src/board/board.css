@@ -18,3 +18,12 @@
   .board-next { flex-direction: column; font-size: 11.5vmin; line-height: .98; }
   .board-next.missed { flex-direction: row; font-size: 6vmin; }
 }
+.board.many { display: flex; flex-direction: column; }
+.board-grid { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 2vmin 4vmin; }
+.board-grid article { display: flex; flex-direction: column; justify-content: space-between; gap: 2vmin; border-top: 3px solid var(--line); padding-top: 2vmin; }
+.board-grid h2 { font-size: clamp(1.6rem, 6vmin, 4.4rem); overflow-wrap: anywhere; }
+.board.many section { align-self: start; }
+.board.many .board-number { font-size: min(38vmin, 24vw, 16rem); }
+.board.many footer { flex-direction: row; min-width: 0; padding: 0; border: 0; justify-content: flex-start; }
+.board.many .board-next { flex-direction: row; font-size: clamp(1.8rem, 7vmin, 4.6rem); gap: 0 3vmin; }
+.board.many .board-label { font-size: clamp(.95rem, 2.3vmin, 1.6rem); }

@@ -1,24 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
-import type { BoardView } from '@turnwise/core';
+import type { BoardView, QueueBoard } from '@turnwise/core';
 import { useLive } from '../lib/api.ts';
 import { clock, useNow } from '../lib/ui.tsx';
 import './board.css';
 
 export default function BoardPage({ clinic }: { clinic: string }) {
-  const { data, connected } = useLive<BoardView>(`/board/${clinic}/live`);
+  const { data, connected, missing } = useLive<BoardView>(`/board/${clinic}`);
   const [voice, setVoice] = useState(false);
   const now = useNow(1_000);
-  const last = useRef<number | undefined>(undefined);
-  const called = data?.nowServing;
+  const last = useRef<Map<string, number> | null>(null);
 
   useEffect(() => {
     if (!data) return;
     const previous = last.current;
-    last.current = called?.calledAt ?? 0;
-    // Stay silent for the number that was already there when the screen opened.
-    if (previous === undefined || !called || called.calledAt === previous) return;
-    if (voice) announce(called.label);
-  }, [data, called, voice]);
+    last.current = new Map(data.queues.map((q) => [q.doctor, q.nowServing?.calledAt ?? 0]));
+    // Stay silent for numbers that were already there when the screen opened.
+    if (!previous || !voice) return;
+    for (const q of data.queues) {
+      if (q.nowServing && q.nowServing.calledAt !== previous.get(q.doctor)) announce(q.nowServing.label, data.queues.length > 1 ? q.doctor : '');
+    }
+  }, [data, voice]);
 
   // A TV must not fall asleep.
   useEffect(() => {
@@ -28,28 +29,40 @@ export default function BoardPage({ clinic }: { clinic: string }) {
     return () => document.removeEventListener('visibilitychange', keep);
   }, []);
 
-  if (!data) return <main className="board"><p className="board-label">Connecting</p></main>;
+  if (!data) return <main className="board"><p className="board-label">{missing ? 'This clinic was not found.' : 'Connecting'}</p></main>;
+  const many = data.queues.length > 1;
   return (
-    <main className="board">
-      <header><p>{data.clinic.name}<span>{data.clinic.doctor}</span></p><time>{clock(now)}</time></header>
-      <section>
-        <p className="board-label">{data.closed ? 'Closed for today / आज के लिए बंद' : called ? 'Now with the doctor / अभी डॉक्टर के पास' : data.pausedUntil ? `Doctor expected at ${clock(data.pausedUntil)}` : 'Please wait / कृपया प्रतीक्षा करें'}</p>
-        <p className="board-number" key={called?.calledAt}>{called?.label ?? '–'}</p>
-      </section>
-      <footer>
-        <div><p className="board-label">Next / अगला</p><p className="board-next">{data.next.map((n) => <b key={n}>{n}</b>)}</p></div>
-        {data.skipped.length > 0 && <div><p className="board-label">Missed, please see the desk / छूट गए</p><p className="board-next missed">{data.skipped.map((n) => <b key={n}>{n}</b>)}</p></div>}
-      </footer>
-      <button className="voice" aria-pressed={voice} onClick={() => { setVoice(!voice); if (!voice) announce(called?.label ?? ''); }}>{voice ? 'Voice is on' : 'Turn on voice'}</button>
+    <main className={many ? 'board many' : 'board'}>
+      <header><p>{data.clinic}{!many && <span>{data.queues[0]?.doctor}</span>}</p><time>{clock(now)}</time></header>
+      {many ? <div className="board-grid">{data.queues.map((q, i) => <article key={i}><h2>{q.doctor}</h2><Line queue={q} /></article>)}</div> : data.queues[0] && <Line queue={data.queues[0]} />}
+      <button className="voice" aria-pressed={voice} onClick={() => { setVoice(!voice); if (!voice) announce(data.queues[0]?.nowServing?.label ?? '1', ''); }}>{voice ? 'Voice is on' : 'Turn on voice'}</button>
       {!connected && <p className="board-off">No connection. Numbers may be old.</p>}
     </main>
   );
 }
 
-function announce(label: string): void {
-  if (!('speechSynthesis' in window) || !label) return;
-  speechSynthesis.cancel();
-  for (const [lang, text] of [['hi-IN', `टोकन नंबर ${label}, कृपया अंदर आइए`], ['en-IN', `Token number ${label}, please come in`]] as const) {
+function Line({ queue }: { queue: QueueBoard }) {
+  const called = queue.nowServing;
+  return (
+    <>
+      <section>
+        <p className="board-label">{queue.closed ? 'Closed for today / आज के लिए बंद' : called ? 'Now with the doctor / अभी डॉक्टर के पास' : queue.pausedUntil ? `Doctor expected at ${clock(queue.pausedUntil)}` : 'Please wait / कृपया प्रतीक्षा करें'}</p>
+        <p className="board-number" key={called?.calledAt}>{called?.label ?? '–'}</p>
+      </section>
+      <footer>
+        <div><p className="board-label">Next / अगला</p><p className="board-next">{queue.next.map((n) => <b key={n}>{n}</b>)}</p></div>
+        {queue.skipped.length > 0 && <div><p className="board-label">Missed, please see the desk / छूट गए</p><p className="board-next missed">{queue.skipped.map((n) => <b key={n}>{n}</b>)}</p></div>}
+      </footer>
+    </>
+  );
+}
+
+function announce(label: string, doctor: string): void {
+  if (!('speechSynthesis' in window)) return;
+  for (const [lang, text] of [
+    ['hi-IN', `टोकन नंबर ${label}, ${doctor ? `${doctor} के पास` : 'कृपया अंदर'} आइए`],
+    ['en-IN', `Token number ${label}, please come in${doctor ? ` to ${doctor}` : ''}`],
+  ] as const) {
     const line = new SpeechSynthesisUtterance(text);
     line.lang = lang;
     line.rate = 0.9;
