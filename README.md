@@ -4,6 +4,8 @@
 
 Turnwise is a live queue for small clinics. The reception desk presses one button, *Next*. Each patient has a private link that says when to leave home, based on how long this doctor really takes and how far away the patient is.
 
+**Live: [turnwise-app.vercel.app](https://turnwise-app.vercel.app)** · [demo without an account](https://turnwise-app.vercel.app/demo)
+
 No app to install, no patient names, and the desk keeps working when the internet does not.
 
 ## Run it
@@ -27,7 +29,8 @@ Without `DATABASE_URL` the data goes into `./data`. The production build with a 
 
 - **Desk:** Next, new token, urgent token, did not come, bring back, undo, doctor away. Hindi and English. QR code and WhatsApp link for each token.
 - **Patient:** when to leave, a range for the turn, people ahead, "I have reached", cancel, and an alert that arrives with the page closed.
-- **Waiting room screen:** the current number, spoken in Hindi and English.
+- **Waiting room screen:** every doctor's current number, spoken in Hindi and English.
+- **Several doctors:** up to 12 in one clinic, each with their own queue and their own speed.
 - **Several desks:** a second phone joins with a six-digit code. Both can work offline and still end up with the same queue.
 - **Accuracy report:** every prediction is stored and compared with what happened.
 
@@ -37,7 +40,7 @@ The queue is an append-only list of events such as "call token 13". The same Typ
 
 ```
 packages/core   queue rules, event ordering, prediction, offline desk. No dependencies.
-apps/server     Fastify, PostgreSQL, live updates, push alerts
+apps/server     Hono, PostgreSQL, live updates, push alerts. Runs on Node and on Supabase Edge Functions
 apps/web        React: desk, patient page, TV screen, demo, 3D landing page
 e2e             one browser test through the whole product, with the internet cut
 ```
@@ -49,11 +52,24 @@ npm test                           # rules, sync, API (add TEST_DATABASE=postgre
 npm run build && npm run e2e       # needs Google Chrome
 npm run backtest                   # prediction against a plain average, on invented days
 npm run loadtest -- 3000           # open phones on one clinic
+URL=https://turnwise-app.vercel.app npm run e2e   # the same browser test against the live site
 ```
+
+GitHub Actions runs the tests on PostgreSQL 18, the browser test, and the Docker image for every push.
+
+## Where it runs
+
+| Part | Place |
+| --- | --- |
+| Pages | Vercel. `vercel.json` sends `/api` on to the API, so the browser sees one site |
+| API | Supabase Edge Function `api`, from `supabase/functions/api` |
+| Database | Supabase PostgreSQL, tables in `apps/server/migrations` |
+| Once a minute | `pg_cron` calls `/api/tick`, because alerts depend on time passing. Set up in `supabase/scheduler.sql` |
+
+To host it yourself on one machine, use the Docker image instead.
 
 ## Limits today
 
-- One server process. Live updates go through its memory.
-- One doctor per clinic.
 - Predictions have only been tested on invented data. Real accuracy will come from the first clinic.
 - On iPhone, alerts work only after the page is added to the Home Screen.
+- The live site uses free plans. An edge worker lives 150 seconds, so open pages reconnect about every two minutes. Supabase may pause a free project after a week with little use.

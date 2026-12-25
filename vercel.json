@@ -17,7 +17,7 @@
     { "source": "/sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
   ],
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://xhkhjdanfvoepoatcgfd.supabase.co/functions/v1/api/:path*" },
+    { "source": "/api/:path*", "destination": "https://xhkhjdanfvoepoatcgfd.supabase.co/functions/v1/api/:path*?forceFunctionRegion=ap-south-1" },
     { "source": "/((?!api/|assets/)[^.]*)", "destination": "/index.html" }
   ]
 }
