@@ -232,6 +232,25 @@ try {
   assert.equal(await visitor.page.locator('.cover').count(), 0, 'no opening when motion is off');
   await press(visitor.page, 'Motion off');
   await visitor.page.getByRole('button', { name: 'Motion on' }).waitFor();
+  // The scroll presses Next, and so can the visitor.
+  const part = (n: number, share: number) => visitor.page.evaluate(([i, f]) => {
+    const track = document.querySelectorAll<HTMLElement>('.stage-track')[i!]!;
+    scrollTo(0, track.getBoundingClientRect().top + scrollY + (track.offsetHeight - innerHeight) * f!);
+  }, [n, share]);
+  await uncovered(visitor.page);
+  await part(0, 0.02);
+  await visitor.page.getByRole('button', { name: 'Next Call 13' }).click();
+  await visitor.page.getByRole('button', { name: 'Next Call 14' }).waitFor();
+  await part(0, 1);
+  await visitor.page.getByText('Token 21: please go in').waitFor();
+  await part(1, 0.45);
+  await visitor.page.getByText('No internet', { exact: true }).waitFor();
+  await part(1, 1);
+  await visitor.page.getByText('Back online').waitFor();
+  await eventually(() => visitor.page.locator('.result b').innerText(), '13', 'two offline presses move the number by one');
+  await part(1, 0.02);
+  await eventually(() => visitor.page.locator('.result b').innerText(), '12', 'the story also plays backwards');
+  await visitor.page.evaluate(() => scrollTo(0, 0));
   await visitor.page.locator('.stage').getByRole('link', { name: 'Try the demo' }).click();
   const nets = visitor.page.getByRole('switch'), nexts = visitor.page.locator('.next');
   await nets.nth(0).click(); await nets.nth(1).click();

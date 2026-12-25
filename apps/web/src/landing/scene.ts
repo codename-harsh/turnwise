@@ -51,7 +51,8 @@ const between = (p: number, from: number, to: number): number => clamp((p - from
 
 export interface Scene {
   resize(width: number, height: number): void;
-  render(progress: number, pointer: { x: number; y: number }): void;
+  /** `speed` is how fast the visitor scrolls, from -1 to 1. */
+  render(progress: number, pointer: { x: number; y: number }, speed?: number): void;
   /** Draws fewer pixels. Returns false when it is already as low as it should go. */
   soften(): boolean;
   info(): { calls: number; triangles: number };
@@ -99,7 +100,7 @@ export async function createScene(canvas: HTMLCanvasElement, light: boolean): Pr
       shots = camera.aspect < 0.85 ? TALL : WIDE;
       camera.updateProjectionMatrix();
     },
-    render(p, pointer) {
+    render(p, pointer, speed = 0) {
       let i = 0;
       while (i < shots.length - 2 && p > shots[i + 1]!.p) i++;
       const from = shots[i]!, to = shots[i + 1]!;
@@ -109,8 +110,11 @@ export async function createScene(canvas: HTMLCanvasElement, light: boolean): Pr
       // Close to the phone the same hand movement must move the camera far less.
       const reach = clamp(at.distanceTo(look) / 10, 0.02, 1) * 0.35;
       camera.position.set(at.x + pointer.x * reach, at.y - pointer.y * reach * 0.6, at.z);
-      camera.fov = THREE.MathUtils.lerp(from.fov, to.fov, t);
+      // A hard scroll widens the view and leans into the turn, less so when something is close.
+      const rush = speed * (reach / 0.35);
+      camera.fov = THREE.MathUtils.lerp(from.fov, to.fov, t) + Math.abs(rush) * 9;
       camera.lookAt(look);
+      camera.rotateZ(rush * 0.035);
       camera.updateProjectionMatrix();
 
       const inRoom = p < 0.5 || p > 0.6;

@@ -75,10 +75,23 @@ Edge functions normally start close to the visitor. For this API that is the wro
 | Redis, Kafka | A cheap poll of PostgreSQL connects the servers | Polling shows up in the database load: `LISTEN/NOTIFY` on long-lived servers first, then Redis |
 | WebSockets | Patients only listen | Patients need to talk back constantly |
 | Machine learning | Resampling real lengths is explainable and needs no training | Months of data show a pattern it misses |
-| GSAP, Lenis | One scroll number drives the film | Never, probably |
 
 ## Landing page
 
 `apps/web/src/landing/scene.ts` is one scene and one camera path. Everything on screen is computed from scroll progress, 0 to 1, so scrolling up is the same film backwards. All shapes are made in code. The city is one instanced mesh with a shader that draws and lights the windows. Frames are drawn only when something changes. When frames take longer than 22 ms, the picture is drawn with fewer pixels. Motion is on for everyone until the button at the top switches it off, and then there are five still views and no light effects. The browser remembers the choice. The device's own reduced-motion setting is not followed here; the desk and patient pages do follow it when opened directly. Without WebGL there is a picture.
 
 `apps/web/src/led/led.ts` is the clinic's display board as one small shader, used three times. It counts up while the 3D room really loads and stops at the number that hangs on the wall of that room. It covers the change between public pages, starting at the pressed button. It is the wall of lights at the end of the page. The desk and patient pages use none of it, because a tool must open at once. Any touch, key or scroll skips the opening, and a slow phone waits 3.2 seconds at most.
+
+### Libraries on the landing page
+
+| Library | Its one job | Cost, Brotli |
+| --- | --- | --- |
+| Lenis | Smooths the wheel, and tells how fast the page moves. The speed widens the 3D camera's view, leans it into the turn and drives the ribbon | about 6 KB |
+| GSAP with ScrollTrigger and SplitText | Ties the Next button and the offline story to the scroll position, and raises the headings | 42 KB, after the page is shown |
+| Vanta NET | The network between the phones. Its lines break when the story goes offline | 4 KB, on large screens with a mouse only |
+
+The film itself needs none of them: one number, scroll progress, sets the camera. Sections are held in place with CSS `position: sticky` and not with GSAP's pin, so GSAP adds no wrappers around elements that React owns. Everything the stories show is worked out from the progress, so they also run backwards.
+
+Vanta was last released in 2022 for an older three.js. `network.ts` hands it only the classes it uses from our copy, adds the one constant that has been removed since, and gives the 3D context back, which Vanta forgets. If it ever breaks, the page only loses a background.
+
+With motion switched off, none of the three runs.

@@ -1,3 +1,4 @@
+import Lenis from 'lenis';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'wouter';
 import { openSite } from '../led/cover.ts';
@@ -7,13 +8,19 @@ import { Wall } from '../led/Wall.tsx';
 import { readFollowing } from '../lib/following.ts';
 import { Logo } from '../lib/ui.tsx';
 import { Notice } from '../patient/Notice.tsx';
+import { flow } from './flow.ts';
 import { lineAt, numberAt } from './number.ts';
+import { OneButton } from './OneButton.tsx';
+import { Proof } from './Proof.tsx';
+import { Ribbon } from './Ribbon.tsx';
 import type { Scene } from './scene.ts';
 import './landing.css';
 
 /** Below about 45 frames a second the picture gets fewer pixels, because smooth matters more than sharp here. */
 const SLOW_FRAME_MS = 22;
 const FRAMES_TO_JUDGE = 40;
+/** Pixels per frame that count as a hard scroll. */
+const FAST = 90;
 
 const WALL_WIDE = ['Wait at home.'];
 const WALL_TALL = ['Wait', 'at home.'];
@@ -43,6 +50,8 @@ export default function Landing() {
     let scene: Scene | undefined, frame = 0, progress = -1, closed = false, dirty = true, drawing = false;
     let frames: number[] = [], shownLine = '';
     document.documentElement.dataset.motion = motion ? 'full' : 'calm';
+    // Smooths the wheel only. Touch, keyboard and the scroll bar stay the browser's own.
+    const lenis = motion ? new Lenis({ lerp: 0.11 }) : undefined;
 
     const target = () => Math.min(1, Math.max(0, scrollY / Math.max(1, film.offsetHeight - innerHeight)));
     /** Calm mode shows five still pictures instead of a flight. */
@@ -64,6 +73,7 @@ export default function Landing() {
 
     const loop = (time: number) => {
       frame = requestAnimationFrame(loop);
+      lenis?.raf(time);
       const goal = target();
       const wanted = motion ? goal : nearestStill(goal);
       const before = progress;
@@ -78,16 +88,19 @@ export default function Landing() {
       }
       drawing = false;
       // The picture follows the scroll with a little weight. The factor uses real time, so 60 and 120 Hz screens feel alike.
-      progress = progress < 0 || !motion ? wanted : progress + (wanted - progress) * (1 - Math.exp(-dt * 7));
+      progress = progress < 0 || !motion ? wanted : progress + (wanted - progress) * (1 - Math.exp(-dt * 11));
       if (Math.abs(wanted - progress) < 0.00005) progress = wanted;
       if (motion) {
         pointer.x += (pointer.tx - pointer.x) * (1 - Math.exp(-dt * 4));
         pointer.y += (pointer.ty - pointer.y) * (1 - Math.exp(-dt * 4));
       }
+      const rush = Math.max(-1, Math.min(1, (lenis?.velocity ?? 0) / FAST));
+      flow.speed += (rush - flow.speed) * (1 - Math.exp(-dt * 8));
+      if (Math.abs(flow.speed) < 0.002) flow.speed = 0;
       const pointerMoves = Math.abs(pointer.tx - pointer.x) + Math.abs(pointer.ty - pointer.y) > 0.0015;
-      if (progress === before && !pointerMoves && !dirty) return; // nothing changed, so the GPU can rest
+      if (progress === before && !pointerMoves && !dirty && flow.speed === 0) return; // nothing changed, so the GPU can rest
       paint(progress);
-      if (scene && scrollY < film.offsetHeight) { scene.render(progress, pointer); drawing = true; }
+      if (scene && scrollY < film.offsetHeight) { scene.render(progress, pointer, flow.speed); drawing = true; }
       dirty = false;
     };
     let last = performance.now();
@@ -114,9 +127,14 @@ export default function Landing() {
       // No WebGL: the still picture behind the canvas stays, and the text tells the story.
       .catch((error) => console.warn('3D is not available', error));
     void openSite(numberAt(0), room);
+    let headings: { revert(): void } | undefined;
+    if (motion) void import('./gsap.ts').then(({ gsap, revealHeadings }) => { if (!closed) headings = gsap.context(() => revealHeadings(page), page); });
 
     return () => {
       closed = true;
+      headings?.revert();
+      lenis?.destroy();
+      flow.speed = 0;
       cancelAnimationFrame(frame);
       observer.disconnect();
       document.removeEventListener('visibilitychange', visibility);
@@ -169,29 +187,18 @@ export default function Landing() {
         </div>
       </div>
 
-      <section className="clinic">
-        <h2>For the clinic, it is one button.</h2>
-        <div className="press" aria-hidden="true"><b>Next</b><span>Call 13</span></div>
-        <div>
-          <p>The reception desk presses Next. Every patient’s phone and the waiting room screen follow. It runs on any phone or computer with a browser, in Hindi and English, and it is free.</p>
-          {!__PREVIEW__ && <Link href="/desk" className="button">Open a desk</Link>}
-        </div>
-      </section>
-
-      <section className="proof">
-        <h2>Two phones, no internet, one queue.</h2>
-        <div className="merge" role="img" aria-label="Two desks press Next while offline. Both record: call token 13. After syncing, the queue is at 13, not 14.">
-          <div><span>Reception, offline</span><b>call token 13</b></div>
-          <div><span>Doctor’s phone, offline</span><b>call token 13</b></div>
-          <div className="result"><span>Back online</span><b>13</b></div>
-        </div>
-        <p className="read">Turnwise never stores “add one”. It stores what happened, to whom. Two desks can say the same thing twice and the queue still moves by one.</p>
-      </section>
+      <Ribbon motion={motion} />
+      <OneButton motion={motion} />
+      <div className="why clinic-why">
+        <p>The reception desk presses Next. Every patient’s phone and the waiting room screen follow. It runs on any phone or computer with a browser, in Hindi and English, and it is free.</p>
+        {!__PREVIEW__ && <Link href="/desk" className="button">Open a desk</Link>}
+      </div>
+      <Proof motion={motion} />
 
       <section className="facts">
-        <div><h2>It admits what it does not know.</h2><p>You get a range, not a promise. When the clinic goes offline, your phone says how old the number is.</p></div>
-        <div><h2>It checks itself.</h2><p>Every predicted time is saved and compared with the real one. The clinic sees the error in minutes.</p></div>
-        <div><h2>It knows a number, not a name.</h2><p>No patient names, phone numbers or illnesses. A token and a private link are enough.</p></div>
+        <div><h2 data-rise>It admits what it does not know.</h2><p>You get a range, not a promise. When the clinic goes offline, your phone says how old the number is.</p></div>
+        <div><h2 data-rise>It checks itself.</h2><p>Every predicted time is saved and compared with the real one. The clinic sees the error in minutes.</p></div>
+        <div><h2 data-rise>It knows a number, not a name.</h2><p>No patient names, phone numbers or illnesses. A token and a private link are enough.</p></div>
       </section>
 
       <footer className="end">

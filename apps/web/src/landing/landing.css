@@ -24,28 +24,59 @@
 @keyframes drop { from { transform: translateY(-140%); opacity: 0; } }
 .stages, .live { transition: opacity .3s; }
 .past .stages, .past .live { opacity: 0; visibility: hidden; }
-.clinic, .proof, .facts { position: relative; z-index: 2; background: var(--bg); padding: clamp(80px, 14vh, 160px) var(--gutter); }
-.proof h2 { font-size: clamp(3rem, 7vw, 6.4rem); font-weight: 800; line-height: .9; max-width: 12ch; }
-.clinic { display: grid; gap: 36px clamp(32px, 6vw, 96px); align-items: center; }
-.clinic h2 { font-size: clamp(3rem, 7vw, 6.4rem); font-weight: 800; line-height: .9; max-width: 11ch; }
-.clinic p { font-size: 1.2rem; max-width: 46ch; margin-bottom: 24px; }
-.press { display: flex; align-items: center; justify-content: space-between; padding: clamp(28px, 4vw, 52px); border-radius: 10px; background: var(--mint); color: #04130c; }
-.press b { font-stretch: 75%; font-weight: 800; font-size: clamp(4rem, 8vw, 7.5rem); line-height: .8; }
-.press span { font-weight: 650; font-size: 1.4rem; }
-@media (min-width: 900px) { .clinic { grid-template-columns: 1fr 1fr; } .clinic h2 { grid-row: 1 / 3; } }
-.proof { border-top: 1px solid var(--line); }
-.proof > p { max-width: 54ch; font-size: 1.2rem; }
-.merge { display: grid; gap: 2px 40px; margin: 56px 0 40px; }
-.merge > div { padding: 22px 0; border-top: 2px solid var(--line); }
+.clinic, .proof, .facts, .why, .ribbon { position: relative; z-index: 2; background: var(--bg); }
+.clinic, .proof { padding: clamp(88px, 12vh, 130px) var(--gutter) clamp(32px, 6vh, 64px); }
+.clinic h2, .proof h2 { font-size: clamp(2.7rem, 6.4vw, 6rem); font-weight: 800; line-height: .92; max-width: 13ch; }
+.line-mask { padding-bottom: .14em; margin-bottom: -.14em; }
+/* With motion, a section stays in place while its story plays. Without it, these are ordinary sections. */
+.stage-track { position: relative; z-index: 2; background: var(--bg); }
+[data-motion=full] .stage-track { height: 380vh; }
+[data-motion=full] .stage-track > section { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; }
+
+.ribbon { overflow: hidden; background: var(--ink); color: #0a0c0b; }
+.ribbon > div, .ribbon > div > div { display: flex; width: max-content; will-change: transform; }
+.ribbon span { display: flex; align-items: center; padding: clamp(10px, 1.6vw, 22px) 0; font-stretch: 75%; font-weight: 800; font-size: clamp(2.2rem, 5vw, 4.6rem); line-height: 1; white-space: nowrap; }
+.ribbon span::after { content: ''; width: .34em; height: .34em; margin: 0 .5em; border-radius: 50%; background: #0c9c62; }
+
+.clinic { display: grid; gap: clamp(20px, 4.4vh, 48px) clamp(32px, 6vw, 96px); align-content: center; }
+.press-side { position: relative; align-self: start; }
+.press { width: 100%; min-height: clamp(104px, 19vh, 190px); justify-content: space-between; padding: 0 clamp(24px, 4vw, 52px); border-radius: 12px; background: var(--mint); border-color: var(--mint); color: #04130c; }
+.press b { font-stretch: 75%; font-weight: 800; font-size: clamp(3.6rem, 7.4vw, 7rem); line-height: 1; }
+.press span { font-weight: 650; font-size: clamp(1.15rem, 1.6vw, 1.5rem); font-variant-numeric: tabular-nums; }
+/* The ring that leaves the button and reaches the phones. */
+.wave { position: absolute; left: 50%; top: 50%; width: 150vmax; height: 150vmax; margin: -75vmax; border: 3px solid var(--mint); border-radius: 50%; opacity: 0; pointer-events: none; }
+.phones { display: grid; gap: 12px; align-content: center; position: relative; }
+.phones .notice { padding: clamp(12px, 2vh, 20px) 18px; }
+.phones .notice b { font-size: clamp(1.02rem, 1.5vw, 1.35rem); }
+.phones li { transition: opacity .4s; }
+.phones .done { opacity: .4; }
+@media (min-width: 900px) { .clinic h2 { font-size: clamp(4.4rem, 7.6vw, 8.4rem); } .press { min-height: clamp(150px, 27vh, 270px); } .press b { font-size: clamp(6rem, 10.5vw, 11rem); } .phones { gap: 18px; } .phones .notice { padding: clamp(18px, 3.4vh, 32px) 26px; } .phones .notice span { font-size: 1.05rem; } .clinic { grid-template: auto auto / 1.1fr 1fr; } .phones { grid-column: 2; grid-row: 1 / 3; } }
+
+.why { padding: 0 var(--gutter) clamp(72px, 12vh, 130px); font-size: clamp(1.25rem, 2.3vw, 2rem); line-height: 1.4; }
+.why .read, .why p { display: block; max-width: 34ch; font-weight: 500; }
+.clinic-why { display: grid; gap: 24px; justify-items: start; padding-top: clamp(32px, 6vh, 64px); }
+.clinic-why p { font-size: 1.2rem; max-width: 52ch; font-weight: 400; }
+
+.net { position: absolute; inset: 0; opacity: .75; }
+.net::after { content: ''; position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgb(10 12 11 / .82), rgb(10 12 11 / .25) 70%), linear-gradient(0deg, var(--bg), transparent 22%, transparent 78%, var(--bg)); }
+.proof > :not(.net) { position: relative; }
+[data-motion=full] .proof { display: grid; align-content: center; }
+.merge { display: grid; gap: 2px 40px; margin-top: clamp(24px, 5vh, 56px); }
+.merge > div { padding: clamp(12px, 2.2vh, 22px) 0; border-top: 2px solid var(--line); }
+.merge .phone-a, .merge .phone-b { position: relative; z-index: 1; }
 .merge span { display: block; color: var(--muted); }
-.merge b { font-stretch: 75%; font-weight: 750; font-size: clamp(2rem, 4vw, 3.4rem); line-height: 1.1; }
-.merge .result { border-color: var(--mint); }
-.merge .result b { font-size: clamp(5rem, 12vw, 11rem); line-height: .85; }
+.merge b { position: relative; display: inline-block; font-stretch: 75%; font-weight: 750; font-size: clamp(1.9rem, 4vw, 3.4rem); line-height: 1.1; }
+.merge i { position: absolute; left: 0; top: 0; padding: .06em .3em; border-radius: .2em; background: var(--mint); color: #04130c; font-style: normal; opacity: 0; pointer-events: none; z-index: 2; }
+.merge .result { border-color: var(--mint); transition: border-color .3s; }
+.merge .result span { transition: color .3s; }
+.merge .result b { justify-self: start; font-size: clamp(5rem, 13vw, 12rem); line-height: .85; font-variant-numeric: tabular-nums; }
+.merge.cut .result { border-color: var(--warm); }
+.merge.cut .result span { color: var(--warm); }
 @media (min-width: 800px) {
   .merge { grid-template-columns: 3fr 2fr; }
   .merge .result { grid-column: 2; grid-row: 1 / 3; display: flex; flex-direction: column; justify-content: space-between; }
 }
-.facts { display: grid; gap: 48px; padding-top: 0; }
+.facts { display: grid; gap: 48px; padding: 0 var(--gutter) clamp(80px, 14vh, 160px); }
 .facts h2 { font-size: clamp(1.9rem, 3vw, 2.7rem); margin-bottom: 14px; }
 .facts p { color: var(--muted); max-width: 40ch; }
 @media (min-width: 900px) { .facts { grid-template-columns: 1.2fr 1fr 1fr; } }
