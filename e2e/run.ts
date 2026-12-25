@@ -224,6 +224,14 @@ try {
   // Landing page to demo and back, by clicking.
   const visitor = await phone('visitor', { reducedMotion: 'reduce' });
   await visitor.page.goto(url);
+  // Motion is on for everyone, also when the phone asks for less, until the button switches it off.
+  await uncovered(visitor.page);
+  await press(visitor.page, 'Motion on');
+  await visitor.page.reload();
+  await visitor.page.getByRole('button', { name: 'Motion off' }).waitFor();
+  assert.equal(await visitor.page.locator('.cover').count(), 0, 'no opening when motion is off');
+  await press(visitor.page, 'Motion off');
+  await visitor.page.getByRole('button', { name: 'Motion on' }).waitFor();
   await visitor.page.locator('.stage').getByRole('link', { name: 'Try the demo' }).click();
   const nets = visitor.page.getByRole('switch'), nexts = visitor.page.locator('.next');
   await nets.nth(0).click(); await nets.nth(1).click();

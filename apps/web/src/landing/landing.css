@@ -57,7 +57,9 @@
 .end a:not(.button) { color: var(--ink); }
 @media (max-aspect-ratio: 85/100) { .view { background-image: url('./still-tall.webp'); } }
 @media (max-width: 759px) {
-  .top .motion { display: none; }
+  .top nav { gap: 2px; }
+  .top nav > * { white-space: nowrap; }
+  .top .motion { padding-inline: 8px; }
   .view::after { background: linear-gradient(0deg, rgb(7 10 11 / .94), rgb(7 10 11 / .72) 36%, transparent 62%), linear-gradient(180deg, rgb(7 10 11 / .8), transparent 24%); }
   .stage { bottom: calc(32px + env(safe-area-inset-bottom)); }
   .stage p { margin-top: 14px; }
@@ -67,8 +69,7 @@
 .past .top { background: var(--bg); }
 /* The paragraph lights up at the pace it is read. Browsers without scroll timelines show it as plain text. */
 @supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .read { color: transparent; background: linear-gradient(100deg, var(--ink) 45%, #3a423e 55%) 100% 0 / 260% 100%; background-clip: text; -webkit-background-clip: text; animation: read linear both; animation-timeline: view(); animation-range: cover 12% cover 52%; }
-  }
+  [data-motion=full] .read { color: transparent; background: linear-gradient(100deg, var(--ink) 45%, #3a423e 55%) 100% 0 / 260% 100%; background-clip: text; -webkit-background-clip: text; animation: read linear both; animation-timeline: view(); animation-range: cover 12% cover 52%; }
 }
 @keyframes read { to { background-position: 0 0; } }
+@media (max-width: 359px) { .top .button, .top button { padding-inline: 8px; font-size: .88rem; } }

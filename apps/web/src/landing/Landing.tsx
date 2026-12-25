@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'wouter';
 import { openSite } from '../led/cover.ts';
+import { motionOn, saveMotion } from '../led/motion.ts';
 import { PageLink } from '../led/PageLink.tsx';
 import { Wall } from '../led/Wall.tsx';
 import { readFollowing } from '../lib/following.ts';
@@ -31,7 +32,7 @@ export default function Landing() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [notice, setNotice] = useState(() => lineAt(0));
   const [following] = useState(readFollowing);
-  const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [motion, setMotion] = useState(motionOn);
 
   // A layout effect stops the drawing loop in the same moment React removes the page.
   useLayoutEffect(() => {
@@ -129,7 +130,7 @@ export default function Landing() {
       <header className="top">
         <Logo />
         <nav>
-          <button className="motion" aria-pressed={motion} onClick={() => setMotion(!motion)}>Motion {motion ? 'on' : 'off'}</button>
+          <button className="motion" aria-pressed={motion} onClick={() => { saveMotion(!motion); setMotion(!motion); }}>Motion {motion ? 'on' : 'off'}</button>
           {!__PREVIEW__ && <Link href="/desk" className="button">For clinics</Link>}
         </nav>
       </header>

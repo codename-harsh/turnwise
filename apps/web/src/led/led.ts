@@ -112,5 +112,3 @@ export function createLed(canvas: HTMLCanvasElement, pitchCss: number): Led | nu
     dispose() { gl.getExtension('WEBGL_lose_context')?.loseContext(); },
   };
 }
-
-export const calm = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;

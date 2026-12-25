@@ -1,4 +1,5 @@
-import { calm, createLed, type Led } from './led.ts';
+import { createLed, type Led } from './led.ts';
+import { motionOn } from './motion.ts';
 import './led.css';
 
 const PITCH = 15;
@@ -40,7 +41,7 @@ let busy = false;
 
 /** Lights spread from the pressed button, the page changes behind them, and they go out again. */
 export async function changePage(origin: Point, change: () => void): Promise<void> {
-  const cover = busy || calm() ? null : createCover();
+  const cover = busy || !motionOn() ? null : createCover();
   if (!cover) return change();
   busy = true;
   try {
@@ -65,7 +66,7 @@ let opened = false;
  */
 export async function openSite(last: number, ready: Promise<unknown>): Promise<void> {
   const cameBack = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'back_forward';
-  if (opened || calm() || cameBack || scrollY > 0) { opened = true; return; }
+  if (opened || !motionOn() || cameBack || scrollY > 0) { opened = true; return; }
   opened = true;
   const cover = createCover();
   if (!cover) return;

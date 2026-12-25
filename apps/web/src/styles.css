@@ -51,3 +51,4 @@ label { display: block; font-weight: 600; }
 @keyframes rise { from { transform: translateY(40px); opacity: 0; } }
 @keyframes swap { from { transform: translateY(.18em); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { :root:not([data-motion=full]) *, :root:not([data-motion=full]) *::before { animation: none !important; transition: none !important; } }
+[data-motion=calm] *, [data-motion=calm] *::before { animation: none !important; transition: none !important; }

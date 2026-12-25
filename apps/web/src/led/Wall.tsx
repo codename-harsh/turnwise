@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { calm, createLed } from './led.ts';
+import { createLed } from './led.ts';
+import { motionOn } from './motion.ts';
 import './led.css';
 
 /** The words in lights. They follow the pointer, and a press sends a ring through the whole wall. */
@@ -11,7 +12,7 @@ export function Wall({ wide, tall }: { wide: string[]; tall: string[] }) {
     ref.current!.replaceChildren(canvas);
     const led = createLed(canvas, innerWidth < 760 ? 7 : 12);
     if (!led) { canvas.remove(); return; }
-    const still = calm();
+    const still = !motionOn();
     const pointer = { x: -999, y: -999, tx: -999, ty: -999, glow: 0, inside: false };
     let frame = 0, pressed = 0, rippleAt: [number, number] = [0, 0], last = 0;
 
